@@ -1,0 +1,69 @@
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  display: flex; flex-direction: column; overflow: hidden; user-select: none;
+  color: #e0d0d0; background: #1d1d1d; font: 14px/19px Arial, Helvetica, sans-serif;
+}
+a { color: #aaaaff; }
+a:hover { color: #c8c8ff; }
+:focus-visible { outline: 2px solid #aaaaff; outline-offset: 1px; }
+[hidden] { display: none !important; }
+
+#page { flex: 1; min-height: 0; display: flex; gap: 32px; padding: 0 28px; overflow-y: scroll; background-image: var(--stone); background-attachment: local; }
+#news { flex: 1; min-width: 0; padding-bottom: 20px; }
+h1 { margin: 25px 0 34px 4px; font-size: 24px; line-height: 28px; }
+#entries h2 { margin: 0 0 9px; font-size: 21px; line-height: 26px; }
+#entries article { margin-bottom: 30px; }
+#entries ul { margin: 0; padding-left: 18px; }
+#entries .meta { margin: 8px 0 0; color: #9a8f8f; font-size: 12px; }
+aside { flex: 0 0 172px; padding-bottom: 20px; }
+aside h2 { margin: 28px 0 9px; font-size: 18px; line-height: 24px; }
+aside p { margin: 0; }
+#skin-view { display: inline-block; margin: 2px 0 8px; }
+#skin-view canvas { width: 144px; height: 136px; image-rendering: pixelated; }
+
+#page::-webkit-scrollbar { width: 17px; }
+#page::-webkit-scrollbar-track { background: #f0f0f0; }
+#page::-webkit-scrollbar-thumb { background: #cdcdcd; border: solid #f0f0f0; border-width: 0 1px; }
+#page::-webkit-scrollbar-thumb:hover { background: #a6a6a6; }
+
+#strip { position: relative; display: flex; gap: 10px; min-height: 25px; padding: 3px 14px; border-top: 1px solid #000; background: #141210; color: #c9bcb4; font-size: 12px; }
+#strip:not(.on) { display: none; }
+#strip-bar { position: absolute; inset: 0 auto 0 0; width: 0; background: #3f6b2a; }
+#strip span, #strip a { position: relative; }
+#strip.bad { color: #ffb3a1; }
+
+footer { flex: 0 0 101px; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 0 12px 0 34px; border-top: 2px solid #000; background-image: linear-gradient(rgb(0 0 0 / .15), rgb(0 0 0 / .72)), var(--dirt); }
+#logo { image-rendering: pixelated; flex: 0 1 auto; min-width: 0; }
+#login { display: grid; grid-template-columns: auto 166px minmax(78px, auto); gap: 4px 8px; align-items: center; color: #fff; font: 11px/16px Tahoma, "Segoe UI", sans-serif; }
+#login > label { text-align: right; }
+input:not([type]), select, button { height: 22px; font: 11px/16px Tahoma, "Segoe UI", sans-serif; color: #000; }
+input:not([type]), select { width: 100%; padding: 0 5px; border: 1px solid #7a7a7a; border-radius: 0; background: #fff; user-select: text; }
+button { padding: 0 12px; border: 1px solid #adadad; border-radius: 0; background: #e1e1e1; }
+button:hover:enabled { background: #e5f1fb; border-color: #0078d7; }
+button:active:enabled { background: #cce4f7; }
+button:disabled { color: #838383; background: #ccc; }
+#login #keep-row { grid-column: 2; display: flex; align-items: center; gap: 4px; text-align: left; white-space: nowrap; }
+#keep-row input { margin: 0; }
+#worlds-link { white-space: nowrap; text-align: right; }
+
+dialog { width: min(470px, calc(100% - 40px)); max-height: calc(100% - 30px); padding: 18px 22px; border: 2px solid #000; color: #e0d0d0; background: #1d1d1d var(--dirt); box-shadow: inset 0 0 0 999px rgb(0 0 0 / .55); }
+dialog::backdrop { background: rgb(0 0 0 / .6); }
+dialog h2 { margin: 0 0 12px; font-size: 18px; }
+dialog h3 { margin: 16px 0 6px; font-size: 14px; }
+dialog p { margin: 8px 0; }
+.row { display: flex; align-items: center; gap: 12px; }
+.row select { width: 220px; }
+.small, #about { color: #a89d98; font-size: 12px; }
+.end { display: flex; justify-content: space-between; align-items: center; margin-bottom: 0; }
+#skin-box .end { justify-content: flex-end; }
+#installed { max-height: 170px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+#installed li { display: flex; align-items: center; gap: 10px; padding: 3px 0; }
+#installed li span:first-child { flex: 1; }
+#drop { display: flex; gap: 20px; align-items: flex-start; padding: 12px; border: 2px dashed #6b5b50; }
+#drop.over { border-color: #aaaaff; background: rgb(170 170 255 / .12); }
+#skin-big { flex: none; width: 180px; height: 170px; image-rendering: pixelated; }
+#drop p:first-child { margin-top: 0; }
+#skin-message { min-height: 19px; }
+#skin-message.bad { color: #ffb3a1; }
+#skin-message.good { color: #a9dc8c; }

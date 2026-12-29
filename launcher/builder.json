@@ -1,0 +1,16 @@
+{
+  "appId": "ru.kubomir.launcher",
+  "productName": "dreamland Launcher",
+  "asar": true,
+  "directories": { "app": "launcher", "output": "dist/launcher", "buildResources": "build" },
+  "files": [
+    "**/*",
+    "!builder.json",
+    { "from": "../game/js", "to": "shared", "filter": ["skin.js", "skin-file.js", "noise.js"] },
+    { "from": "../game", "to": "shared", "filter": ["package.json"] },
+    { "from": "../game", "to": ".", "filter": ["icon.png"] }
+  ],
+  "electronLanguages": ["en-US", "ru"],
+  "win": { "target": [{ "target": "portable", "arch": ["x64"] }], "signAndEditExecutable": false, "icon": "build/icon.ico" },
+  "portable": { "artifactName": "dreamland-launcher.exe" }
+}

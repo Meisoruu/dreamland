@@ -1,0 +1,74 @@
+{
+  "name": "kubomir-pc",
+  "productName": "dreamland",
+  "version": "1.23.1",
+  "description": "Воксельная игра с мультиплеером по локальной сети",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "launcher": "electron launcher",
+    "dev": "node tools/dev.mjs",
+    "smoke": "node tools/dev.mjs --smoke",
+    "lint": "eslint .",
+    "predist": "node tools/make-icon.mjs && node tools/make-splash.mjs",
+    "dist": "electron-builder --win portable --x64",
+    "dist:launcher": "node tools/make-icon.mjs && electron-builder --win portable --x64 --config launcher/builder.json",
+    "test": "node --test --test-concurrency=1 \"tests/**/*.test.mjs\""
+  },
+  "dependencies": {
+    "three": "0.160.0",
+    "ws": "8.18.0"
+  },
+  "devDependencies": {
+    "electron": "33.2.1",
+    "electron-builder": "25.1.8",
+    "eslint": "10.17.0",
+    "globals": "17.15.1",
+    "lil-gui": "0.21.0",
+    "playwright": "1.66.1",
+    "prettier": "3.10.3",
+    "spectorjs": "0.9.33",
+    "stats.js": "0.17.0"
+  },
+  "build": {
+    "appId": "ru.kubomir.pc",
+    "productName": "dreamland",
+    "asar": false,
+    "files": [
+      "main.js",
+      "preload.js",
+      "package.json",
+      "game/**/*",
+      "server/**/*",
+      "!node_modules/three/examples/**",
+      "!node_modules/three/src/**",
+      "!node_modules/three/build/three.cjs",
+      "!node_modules/three/build/three.module.min.js",
+      "!node_modules/three/build/three.js",
+      "!node_modules/three/build/three.min.js"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "signAndEditExecutable": false,
+      "icon": "build/icon.ico"
+    },
+    "portable": {
+      "artifactName": "dreamland-${version}-portable.exe",
+      "splashImage": "build/splash.bmp"
+    }
+  },
+  "allowScripts": {
+    "electron@33.2.1": true
+  }
+}

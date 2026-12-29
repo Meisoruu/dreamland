@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws: wss:">
+<meta name="theme-color" content="#2b1d12">
+<title>dreamland</title>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="icon.png">
+<script type="importmap">
+  { "imports": { "three": "/vendor/three.module.js" } }
+</script>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<!-- Интерфейс в игре -->
+<div id="hud" hidden>
+  <div id="nametags"></div>
+  <div id="crosshair"></div>
+  <div id="info"></div>
+</div>
+<div id="hurt"></div>
+<div id="poison" hidden></div>
+<div id="burn" hidden aria-hidden="true"></div>
+<div id="hand" hidden aria-hidden="true"><img alt=""></div>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="hand-light"><feColorMatrix values="1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 1 0"/></filter></svg>
+<div id="hearts" hidden aria-label="Здоровье"></div>
+<div id="air" hidden aria-label="Воздух под водой"></div>
+<div id="hunger" hidden aria-label="Сытость"></div>
+<div id="thirst" hidden aria-label="Жажда">
+  <div id="drops"></div>
+  <span id="poison-icon" hidden title="Отравление" aria-label="Отравление"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="6" cy="10" r="5" fill="#5cc94a" stroke="#1d4f17"/><circle cx="12.2" cy="4.4" r="2.9" fill="#5cc94a" stroke="#1d4f17"/><circle cx="4.4" cy="8.4" r="1.4" fill="#e0ffd2"/><circle cx="11.4" cy="3.6" r="0.9" fill="#e0ffd2"/></svg></span>
+</div>
+<div id="boil" hidden role="status"><span id="boil-text"></span><div class="boil-bar"><i id="boil-fill"></i></div></div>
+<div id="block-name" aria-live="polite"></div>
+<div id="hotbar" hidden></div>
+<div id="inventory" hidden></div>
+<div id="tablist" hidden></div>
+<div id="netstatus" hidden role="status"></div>
+<div id="debug" hidden></div>
+<div id="gfx-lost" hidden>Графика перезапускается…</div>
+<div id="save-warning" hidden role="alert">
+  <span id="save-warning-text"></span>
+  <button type="button" id="save-warning-action" hidden></button>
+  <button type="button" id="save-warning-log" hidden>Скопировать лог</button>
+  <button type="button" id="save-warning-close" aria-label="Скрыть">×</button>
+</div>
+
+<!-- Чат -->
+<div id="chat" hidden>
+  <div id="chat-log" aria-live="polite"></div>
+  <form id="chat-form" hidden>
+    <input id="chat-input" maxlength="100" autocomplete="off" enterkeyhint="send" placeholder="Сообщение (до 100 символов)…" aria-label="Сообщение в чат">
+    <button type="submit">Отправить</button>
+  </form>
+</div>
+<button id="btn-chat" class="touch-btn" aria-label="Чат" hidden>Чат</button>
+
+<!-- Сенсорное управление -->
+<div id="touch" hidden>
+  <div id="touch-area"></div>
+  <div id="joystick" hidden><div id="joystick-knob"></div></div>
+  <button id="btn-pause" class="touch-btn" aria-label="Пауза">❚❚</button>
+  <button id="btn-players" class="touch-btn" aria-label="Игроки">Игроки</button>
+  <button id="btn-sneak" class="touch-btn" aria-label="Красться">Тихо</button>
+  <button id="btn-inv" class="touch-btn" aria-label="Инвентарь"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7V5a4 4 0 0 1 8 0v2" fill="none" stroke="currentColor" stroke-width="2"/><rect x="4" y="7" width="16" height="14" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 13h8v4H8z" fill="currentColor"/></svg></button>
+  <button id="btn-jump" class="touch-btn" aria-label="Прыжок">▲</button>
+  <button id="btn-fly" class="touch-btn" aria-label="Полёт" hidden>Полёт</button>
+  <button id="btn-down" class="touch-btn" aria-label="Вниз" hidden>▼</button>
+  <button id="btn-drink" class="touch-btn" aria-label="Пить" hidden>Пить</button>
+</div>
+
+<!-- Пауза -->
+<div id="pause" class="screen" hidden>
+  <div class="panel">
+    <h2>Пауза</h2>
+    <button data-action="resume">Продолжить</button>
+    <button data-action="settings">Настройки</button>
+    <label class="field"><span>Сложность мира</span><select id="pause-difficulty"><option value="peaceful">Мирная</option><option value="easy">Лёгкая</option><option value="normal" selected>Нормальная</option><option value="hard">Сложная</option></select></label>
+    <button id="open-lan" hidden>Открыть для сети</button>
+    <p id="lan-status" class="note" aria-live="polite" hidden></p>
+    <div id="pause-players" class="players-box" hidden></div>
+    <button data-action="quit">Выйти в меню</button>
+  </div>
+</div>
+
+<!-- Проверка FPS: что идёт сейчас -->
+<div id="bench-bar" aria-live="polite" hidden></div>
+
+<!-- Меню -->
+<div id="menu" class="screen menu">
+  <div class="panel" data-panel="main">
+    <h1>dreamland</h1>
+    <label class="field">
+      <span>Ник</span>
+      <input id="nick" maxlength="16" autocomplete="off" placeholder="Игрок">
+    </label>
+    <button data-action="single" class="app-only">Одиночная игра</button>
+    <button data-action="create" class="app-only">Создать сервер</button>
+    <button data-action="connect">Подключиться</button>
+    <button data-action="thisServer" id="this-server" class="browser-only" hidden>Играть на этом сервере</button>
+    <button data-action="settings">Настройки</button>
+    <button data-action="bench" class="app-only">Проверить FPS</button>
+    <button data-action="exitGame" id="exit-game" hidden>Выйти из игры</button>
+    <p class="version" id="version"></p>
+  </div>
+
+  <div class="panel wide scroll" data-panel="worlds" hidden>
+    <h2>Миры</h2>
+    <div id="world-list" class="world-list" role="listbox" aria-label="Миры"></div>
+    <p id="worlds-empty" class="note" hidden>Миров пока нет — создайте первый.</p>
+    <p id="worlds-error" class="error" aria-live="polite"></p>
+    <button data-action="worldPlay" id="world-play">Играть</button>
+    <button data-action="worldNew">Создать мир</button>
+    <div class="row-buttons">
+      <button data-action="worldRename" id="world-rename">Переименовать</button>
+      <button data-action="worldDelete" id="world-delete">Удалить</button>
+    </div>
+    <button data-action="back">Назад</button>
+  </div>
+
+  <div class="panel" data-panel="newWorld" hidden>
+    <h2 id="new-world-title">Новый мир</h2>
+    <label class="field">
+      <span>Название</span>
+      <input id="world-name" maxlength="32" autocomplete="off" placeholder="Новый мир">
+    </label>
+    <div id="new-world-extra">
+      <label class="field"><span>Сложность мира</span><select id="world-difficulty"><option value="peaceful">Мирная</option><option value="easy">Лёгкая</option><option value="normal" selected>Нормальная</option><option value="hard">Сложная</option></select></label>
+      <label class="field">
+        <span>Режим</span>
+        <select id="world-mode">
+          <option value="survival">Выживание — блоки добываются</option>
+          <option value="creative">Творчество — все блоки сразу</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>Зерно мира (необязательно)</span>
+        <input id="world-seed" maxlength="40" autocomplete="off" placeholder="случайное">
+      </label>
+    </div>
+    <p id="new-world-error" class="error" aria-live="polite"></p>
+    <button data-action="worldCreate" id="world-create">Создать и играть</button>
+    <button data-action="worldsBack">Назад</button>
+  </div>
+
+  <div class="panel" data-panel="create" hidden>
+    <h2>Создать сервер</h2>
+    <p class="note">Вы играете и одновременно держите сервер у себя. Друзья подключаются по адресу в вашей локальной сети.</p>
+    <label class="field">
+      <span>Мир</span>
+      <select id="host-world"></select>
+    </label>
+    <label class="field">
+      <span>Порт (обычно 25565)</span>
+      <input id="host-port" inputmode="numeric" maxlength="5" autocomplete="off">
+    </label>
+    <p id="create-error" class="error" aria-live="polite"></p>
+    <button data-action="hostNew">Новый мир для сервера</button>
+    <button data-action="startHost">Запустить сервер</button>
+    <button data-action="back">Назад</button>
+  </div>
+
+  <div class="panel wide scroll" data-panel="hosting" hidden>
+    <h2 id="host-title">Сервер работает</h2>
+    <p id="host-warning" class="note strong" aria-live="polite"></p>
+    <div class="info-block">
+      <h3>Адреса этого компьютера</h3>
+      <div id="host-local"></div>
+    </div>
+    <div class="info-block">
+      <h3>С телефона в той же Wi‑Fi</h3>
+      <p class="note">Откройте в браузере телефона: <b id="host-phone"></b></p>
+    </div>
+    <p id="host-message" class="error" aria-live="polite"></p>
+    <button data-action="copyLog" id="host-log" hidden>Скопировать лог</button>
+    <button data-action="playHost">Играть</button>
+    <button data-action="stopHost">Остановить сервер</button>
+  </div>
+
+  <div class="panel" data-panel="connect" hidden>
+    <h2>Подключиться</h2>
+    <label class="field">
+      <span>Адрес сервера (IP:порт)</span>
+      <input id="address" maxlength="80" autocomplete="off" inputmode="url">
+    </label>
+    <p id="connect-error" class="error" aria-live="polite"></p>
+    <button data-action="doConnect">Подключиться</button>
+    <div id="lan-box" hidden>
+      <h3>Игры в вашей сети</h3>
+      <div id="lan-list"></div>
+      <p id="lan-note" class="note" aria-live="polite"></p>
+    </div>
+    <div id="recent-box" hidden>
+      <h3>Недавние серверы</h3>
+      <div id="recent"></div>
+    </div>
+    <p class="note">Нужна та же локальная сеть, что у хозяина мира, или общая сеть Radmin VPN: тогда вводите его адрес 26.… вместе с портом.</p>
+    <button data-action="back">Назад</button>
+  </div>
+
+  <div class="panel" data-panel="settings" hidden>
+    <h2>Настройки</h2>
+    <label class="field">
+      <span>Дальность прорисовки: <b id="set-radius-value"></b></span>
+      <input type="range" id="set-radius" min="3" max="12" step="1">
+    </label>
+    <label class="field">
+      <span>Чувствительность мыши: <b id="set-sens-value"></b></span>
+      <input type="range" id="set-sens" min="0.2" max="3" step="0.05">
+    </label>
+    <label class="field">
+      <span>Графика <b id="set-graphics-value"></b></span>
+      <select id="set-graphics">
+        <option value="auto">Авто (по замеру)</option>
+        <option value="low">Низкая</option>
+        <option value="medium">Средняя</option>
+        <option value="high">Высокая</option>
+      </select>
+    </label>
+    <label class="field">
+      <span>Облака</span>
+      <select id="set-clouds">
+        <option value="live">Живые (огибают постройки и игроков)</option>
+        <option value="simple">Простые (меньше нагрузка)</option>
+        <option value="off">Выключены</option>
+      </select>
+    </label>
+    <label class="field">
+      <span>Мини-карта</span>
+      <select id="set-minimap">
+        <option value="north">Север сверху</option>
+        <option value="rotate">Поворачивается с вами</option>
+        <option value="off">Выключена</option>
+      </select>
+    </label>
+    <label class="field">
+      <span>Окружение</span><input id="set-ambient" type="range" min="0" max="1" step=".05"></label><label class="field"><span>Осадки</span><select id="set-rain"><option value="1">Обычные</option><option value="0.4">Экономные</option><option value="0">Без частиц</option></select></label><label class="field"><span>Громкость: <b id="set-volume-value"></b></span>
+      <input type="range" id="set-volume" min="0" max="1" step="0.05">
+    </label>
+    <label class="field" id="set-pause-focus-row" hidden>
+      <span>Пауза при потере фокуса окна</span>
+      <input type="checkbox" id="set-pause-focus">
+    </label>
+    <label class="field">
+      <span>Эффект скорости: <b id="set-speed-effect-value"></b></span>
+      <input type="range" id="set-speed-effect" min="0" max="100" step="1">
+    </label>
+    <label class="field">
+      <span>Лимит FPS</span>
+      <select id="set-fps">
+        <option value="30">30</option>
+        <option value="60">60</option>
+        <option value="75">75</option>
+        <option value="120">120</option>
+        <option value="144">144</option>
+        <option value="0">Без ограничения</option>
+      </select>
+    </label>
+    <p class="note">Если игра тормозит, уменьшите дальность прорисовки.</p>
+    <button data-action="controls" id="open-controls">Управление</button>
+    <button data-action="settingsDone">Готово</button>
+  </div>
+
+  <div class="panel wide" data-panel="controls" hidden>
+    <h2>Управление</h2>
+    <p class="note">Щёлкните по действию и нажмите новую клавишу или кнопку мыши. Справа — запасная клавиша.</p>
+    <p class="note">F11 — полный экран</p>
+    <div id="controls-list" class="bind-list scroll"></div>
+    <button data-action="controlsReset">Сбросить по умолчанию</button>
+    <button data-action="controlsDone">Готово</button>
+  </div>
+
+  <div class="panel" data-panel="bench" hidden>
+    <h2>Проверка FPS</h2>
+    <p class="bench-total"><b id="bench-fps"></b> <span>кадров в секунду в среднем</span></p>
+    <dl id="bench-rows" class="bench-rows"></dl>
+    <p id="bench-verdict" class="note strong"></p>
+    <p id="bench-note" class="note"></p>
+    <button data-action="copyLog" id="bench-log">Скопировать лог</button>
+    <button data-action="bench">Проверить ещё раз</button>
+    <button data-action="back">Назад</button>
+  </div>
+
+  <div class="panel" data-panel="status" hidden>
+    <p id="status-text"></p>
+    <div id="progress" class="progress" hidden><div id="progress-bar"></div></div>
+    <button data-action="retry" id="status-retry" hidden>Переподключиться</button>
+    <button data-action="copyLog" id="status-log" hidden>Скопировать лог</button>
+    <button data-action="statusBack" id="status-back">Назад</button>
+  </div>
+
+  <!-- Назначение клавиши: ожидание нажатия и предупреждение, что клавиша занята -->
+  <div id="key-dialog" class="key-dialog" role="alertdialog" aria-modal="true" aria-labelledby="key-title" aria-describedby="key-text" hidden>
+    <div class="panel key-box">
+      <h3 id="key-title"></h3>
+      <p id="key-text" aria-live="assertive"></p>
+      <p id="key-note" class="note"></p>
+      <button type="button" id="key-clear" hidden>Убрать клавишу</button>
+      <div id="key-buttons" class="row-buttons" hidden>
+        <button type="button" id="key-swap">Поменять местами</button>
+        <button type="button" id="key-cancel">Отмена</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

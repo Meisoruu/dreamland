@@ -1,0 +1,9 @@
+{
+  "name": "dreamland-launcher",
+  "productName": "dreamland Launcher",
+  "version": "1.0.3",
+  "description": "Launcher for dreamland",
+  "author": "dreamland",
+  "main": "main.js",
+  "private": true
+}

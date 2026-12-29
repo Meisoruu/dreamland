@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'">
+  <title>dreamland Launcher</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="page">
+    <section id="news">
+      <h1 data-t="news"></h1>
+      <div id="entries"></div>
+    </section>
+    <aside>
+      <h2 data-t="links"></h2>
+      <p><a href="#" data-open="releases" data-t="linkVersions"></a></p>
+      <p><a href="#" data-open="issues" data-t="linkIssues"></a></p>
+      <h2 data-t="yourSkin"></h2>
+      <a href="#" id="skin-view" data-act="skin"><canvas width="36" height="34"></canvas></a>
+      <p><a href="#" data-act="skin" data-t="changeSkin"></a></p>
+      <p id="skin-reset-row"><a href="#" id="skin-reset" data-t="resetSkin"></a></p>
+    </aside>
+  </main>
+
+  <div id="strip" role="status">
+    <div id="strip-bar"></div>
+    <span id="strip-text"></span>
+    <a href="#" id="strip-action" hidden></a>
+  </div>
+
+  <footer>
+    <canvas id="logo"></canvas>
+    <form id="login">
+      <label for="nick" data-t="username"></label>
+      <input id="nick" maxlength="16" autocomplete="off" spellcheck="false">
+      <button type="button" id="options" data-t="options"></button>
+      <label for="version" data-t="version"></label>
+      <select id="version"></select>
+      <button type="submit" id="go"></button>
+      <label id="keep-row"><input type="checkbox" id="keep"> <span data-t="keepOpen"></span></label>
+      <a href="#" id="worlds-link" data-open="worlds" data-t="worldsFolder"></a>
+    </form>
+  </footer>
+
+  <dialog id="options-box">
+    <h2 data-t="optionsTitle"></h2>
+    <p class="row"><label for="lang" data-t="language"></label> <select id="lang"></select></p>
+    <h3 data-t="downloaded"></h3>
+    <ul id="installed"></ul>
+    <p class="small" data-t="worldsStay"></p>
+    <p class="end"><span id="about"></span><button id="options-close" data-t="done"></button></p>
+  </dialog>
+
+  <dialog id="skin-box">
+    <h2 data-t="skinTitle"></h2>
+    <div id="drop">
+      <canvas id="skin-big" width="36" height="34"></canvas>
+      <div>
+        <p data-t="skinHelp"></p>
+        <p><button id="skin-pick" data-t="chooseFile"></button> <button id="skin-clear" data-t="resetSkin"></button></p>
+        <p id="skin-message" role="status"></p>
+      </div>
+    </div>
+    <p class="end"><button id="skin-close" data-t="done"></button></p>
+    <input type="file" id="skin-file" accept="image/png,.png" hidden>
+  </dialog>
+
+  <script type="module" src="ui.js"></script>
+</body>
+</html>

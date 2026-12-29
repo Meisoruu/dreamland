@@ -5,6 +5,7 @@
   "description": "Воксельная игра с мультиплеером по локальной сети",
   "main": "main.js",
   "private": true,
+  "license": "MIT",
   "scripts": {
     "start": "electron .",
     "launcher": "electron launcher",

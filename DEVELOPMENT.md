@@ -110,7 +110,7 @@
 - Запуск из исходников: `npm run launcher`. Сборка: `npm run dist:launcher` → `dist/launcher/dreamland-launcher.exe`.
 - Скачанные версии и настройки лежат в `%APPDATA%\dreamland-launcher`. Общие миры, как и раньше, в `%APPDATA%\Kubomir`.
 - Версии старее самой новой из запускавшихся получают каждая свою папку миров, чтобы не испортить миры с новыми блоками.
-- Новая версия: добавить описание в `tools/release-notes.json`, собрать exe, выполнить `node tools/publish-releases.mjs 1.23.1`. Репозиторий задан номером в `launcher/config.json`: он не меняется, даже если переименовать аккаунт GitHub.
+- Новая версия: добавить описание в `tools/release-notes.json`, собрать exe, выложить код (`node tools/publish-source.mjs`, с `--dry` — только проверка), выполнить `node tools/publish-releases.mjs 1.23.1`. Репозиторий задан номером в `launcher/config.json`: он не меняется, даже если переименовать аккаунт GitHub.
 - Новый лаунчер: поднять версию в `launcher/package.json`, выполнить `npm run dist:launcher`, потом `node tools/publish-releases.mjs launcher`. Сам себя лаунчер не обновляет.
 
 ## Установка и запуск
@@ -590,3 +590,9 @@ $env:KUBOMIR_DATA_DIR = "$env:TEMP\kubomir-check"; $env:KUBOMIR_NO_UPNP = '1'; $
 Миры и настройки окажутся в `%TEMP%\kubomir-check`. `KUBOMIR_NO_UPNP=1` не даёт игре
 открывать порт на роутере, `KUBOMIR_BIND=127.0.0.1` — пускать на сервер другие компьютеры.
 Переменные действуют только в этом окне PowerShell.
+
+## Лицензия
+
+Код — под [лицензией MIT](LICENSE): его можно использовать, менять и распространять, если сохранить
+указание автора (Meisoruu) и текст лицензии. Звуки и музыка сюда не входят: источники и условия
+записей — в [game/audio/CREDITS.md](game/audio/CREDITS.md).

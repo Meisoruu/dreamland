@@ -1,21 +1,6 @@
-# Зависимости и сборка
-node_modules/
-dist/
-release/
-
-# Логи и временные файлы
-*.log
-logs/
-*.tmp
-tmp/
-.tmp/
-
-# Миры, случайно сохранённые в папке проекта
-worlds/
-*.broken-*
-
-# Системные файлы
-Thumbs.db
-desktop.ini
-.DS_Store
-dist-web/
+/target
+/dist
+/shots
+/golden/data
+/tmp
+/vendor/dxc

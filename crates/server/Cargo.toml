@@ -1,0 +1,27 @@
+[package]
+name = "dreamland-server"
+description = "dreamland: мир на стороне сервера — животные и враги, вода и лава, листва, вещи на земле, файлы мира"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+dreamland-core.workspace = true
+axum.workspace = true
+futures-util.workspace = true
+if-addrs.workspace = true
+socket2.workspace = true
+tokio.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+getrandom.workspace = true
+indexmap.workspace = true
+log.workspace = true
+
+[dev-dependencies]
+flate2.workspace = true
+
+[lints]
+workspace = true

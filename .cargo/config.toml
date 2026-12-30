@@ -1,0 +1,6 @@
+[target.x86_64-pc-windows-msvc]
+# Сборщик из набора Rust: с вшитым DXC обычный собирает exe больше минуты, этот — за несколько секунд
+linker = "rust-lld"
+# v2 — игра пойдёт и на старых процессорах, у автора нет AVX2;
+# crt-static — не нужен пакет Visual C++ на чужом компьютере
+rustflags = ["-C", "target-cpu=x86-64-v2", "-C", "target-feature=+crt-static"]

@@ -1,8 +1,0 @@
-build/
-dist/
-dist-web/
-release/
-tmp/
-.tmp/
-worlds/
-package-lock.json

@@ -1,0 +1,582 @@
+//! Робот играет по-настоящему: те же клавиши и мышь, тот же сервер, время идёт как в жизни.
+
+use std::fs;
+use std::io::{BufRead, BufReader, Write as _};
+use std::net::{Shutdown, TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use dreamland_core::blocks::shapes::Blocks;
+use dreamland_core::blocks::{AIR, tables};
+use dreamland_core::items::Item;
+use dreamland_core::items::inventory::Action;
+use dreamland_core::items::inventory::Button;
+use dreamland_core::math::{Point, floor};
+use dreamland_core::mobs::enemies::Difficulty;
+use dreamland_core::protocol::Address;
+use dreamland_core::protocol::Cell;
+use dreamland_server::game::Options;
+use dreamland_server::host::{Open, Server, Setup as Host};
+use dreamland_server::worlds;
+
+use super::{Ctx, End, Session, Setup, Window};
+use crate::binds::{Binds, Press};
+use crate::link::{Link, News};
+use crate::settings::Settings;
+
+struct Robot {
+    s: Session,
+    binds: Binds,
+    settings: Settings,
+    last: Instant,
+    held: Vec<&'static str>,
+}
+
+fn welcome(link: &mut Link) -> dreamland_core::protocol::from_server::Welcome {
+    let until = Instant::now() + Duration::from_secs(15);
+    while Instant::now() < until {
+        match link.take() {
+            Some(News::Welcome { welcome, .. }) => return *welcome,
+            Some(News::Refused(r)) => panic!("не пустили: {} {}", r.code, r.message),
+            _ => thread::sleep(Duration::from_millis(5)),
+        }
+    }
+    panic!("сервер не поздоровался");
+}
+
+impl Robot {
+    fn enter(mut link: Link, wake: bool) -> Self {
+        let w = welcome(&mut link);
+        let local = link.is_local();
+        let setup = Setup { local, skin: None, wake, radius: 3, begin: || {}, seed: 7 };
+        let s = Session::new(w, link, setup);
+        let mut r = Self { s, binds: Binds::default(), settings: Settings::default(), last: Instant::now(), held: Vec::new() };
+        r.until(60.0, "мир загрузился", |s| s.live() && s.wake.is_none());
+        r.wait(0.2);
+        r
+    }
+
+    fn tick(&mut self) {
+        thread::sleep(Duration::from_millis(6));
+        let dt = self.last.elapsed().as_secs_f64();
+        self.last = Instant::now();
+        self.binds.tick(dt);
+        self.s.update(dt, &mut Ctx { binds: &self.binds, settings: &mut self.settings });
+    }
+
+    fn until(&mut self, secs: f64, what: &str, mut done: impl FnMut(&Session) -> bool) {
+        let end = Instant::now() + Duration::from_secs_f64(secs);
+        while !done(&self.s) {
+            assert!(Instant::now() < end, "не дождались: {what}; {:?} {:?}", self.s.ended, self.lines());
+            self.tick();
+        }
+    }
+
+    fn wait(&mut self, secs: f64) {
+        let end = Instant::now() + Duration::from_secs_f64(secs);
+        while Instant::now() < end {
+            self.tick();
+        }
+    }
+
+    fn lines(&self) -> Vec<&str> {
+        self.s.chat.lines.iter().map(|l| l.text.as_str()).collect()
+    }
+
+    fn down(&mut self, code: &'static str) {
+        if !self.held.contains(&code) {
+            self.held.push(code);
+            let press = Press { code, ..Press::default() };
+            self.binds.down(&press);
+            self.s.press(&press, &Ctx { binds: &self.binds, settings: &mut self.settings });
+        }
+    }
+
+    fn up(&mut self, code: &'static str) {
+        self.held.retain(|c| *c != code);
+        self.binds.up(&Press { code, ..Press::default() });
+    }
+
+    fn tap(&mut self, code: &'static str) {
+        self.down(code);
+        self.tick();
+        self.up(code);
+        self.tick();
+    }
+
+    fn look(&mut self, p: Point) {
+        let e = self.s.eyes();
+        let (dx, dy, dz) = (p.x - e.x, p.y - e.y, p.z - e.z);
+        self.s.player.yaw = (-dx).atan2(-dz);
+        self.s.player.pitch = dy.atan2(dx.hypot(dz));
+    }
+
+    /// Идёт прямо, на уступы запрыгивает, а упёрся — обходит
+    fn walk(&mut self, to: Point, near: f64) {
+        self.walk_while(to, near, |_| true);
+    }
+
+    fn walk_while(&mut self, to: Point, near: f64, needed: impl Fn(&Session) -> bool) {
+        let end = Instant::now() + Duration::from_secs(40);
+        let (mut was, mut stuck, mut side) = (self.s.player.pos, 0, "KeyA");
+        while self.s.player.pos.flat(to) > near && needed(&self.s) {
+            assert!(Instant::now() < end, "не дошёл: {:?} → {to:?}", self.s.player.pos);
+            let eye = self.s.eyes().y;
+            self.look(Point::new(to.x, eye, to.z));
+            self.down("KeyW");
+            self.tick();
+            let p = self.s.player.pos;
+            stuck = if p.flat(was) < 0.004 { stuck + 1 } else { 0 };
+            was = p;
+            if stuck > 3 || self.s.player.in_water {
+                self.down("Space");
+            } else {
+                self.up("Space");
+            }
+            if stuck > 60 {
+                self.down(side);
+                self.wait(0.5);
+                self.up(side);
+                (stuck, side) = (0, if side == "KeyA" { "KeyD" } else { "KeyA" });
+            }
+        }
+        self.up("KeyW");
+        self.up("Space");
+        self.until(3.0, "остановился", |s| s.player.on_ground || s.player.in_water);
+    }
+
+    /// Ближайшая к точке клетка с блоком, до которой можно дотянуться с земли
+    fn find(&self, wanted: impl Fn(&str) -> bool, far: i32) -> Cell {
+        let (p, w, t) = (self.s.player.pos, &self.s.world, tables());
+        let (px, py, pz) = (floor(p.x), floor(p.y), floor(p.z));
+        let mut best = (f64::INFINITY, [0; 3]);
+        for x in px - far..=px + far {
+            for z in pz - far..=pz + far {
+                for y in py - 6..=py + 6 {
+                    let c = super::middle([x, y, z]);
+                    if wanted(&t.blocks[w.get(x, y, z) as usize].name) && c.distance(p) < best.0 {
+                        best = (c.distance(p), [x, y, z]);
+                    }
+                }
+            }
+        }
+        assert!(best.0.is_finite(), "нужного блока рядом нет");
+        best.1
+    }
+
+    fn count(&self, item: Item) -> i32 {
+        self.s.inv.slots.iter().flatten().filter(|s| s.item == item).map(|s| s.n as i32).sum()
+    }
+
+    /// Добыть блок и поднять, что выпало
+    fn dig(&mut self, cell: Cell) {
+        let [x, y, z] = cell;
+        self.look(super::middle(cell));
+        self.tick();
+        self.tick();
+        let seen = self.s.target.map(|t| t.cell());
+        assert_eq!(seen, Some(cell), "под прицелом другое");
+        self.down("Mouse0");
+        self.until(20.0, "блок сломан", |s| s.world.get(x, y, z) == AIR);
+        self.up("Mouse0");
+        self.until(5.0, "сервер подтвердил", |s| s.unsure.is_empty());
+    }
+
+    fn collect(&mut self) {
+        self.until(5.0, "предмет упал", |s| !s.drops.list.is_empty());
+        self.wait(0.8);
+        self.gather();
+    }
+
+    fn gather(&mut self) {
+        let end = Instant::now() + Duration::from_secs(25);
+        while let Some((id, at)) = self.s.drops.list.iter().next().map(|(id, d)| (*id, d.at)) {
+            assert!(
+                Instant::now() < end,
+                "не поднять: {:?}, сам в {:?}",
+                self.s.drops.list.values().map(|d| (d.item.name(), d.n, d.at)).collect::<Vec<_>>(),
+                self.s.player.pos
+            );
+            // Вещь может лежать в ямке: встать прямо над ней
+            self.walk_while(at, 0.25, |s| s.drops.list.contains_key(&id));
+            self.wait(0.4);
+        }
+    }
+}
+
+fn folder(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("dreamland-test-{}-{name}", std::process::id()));
+    drop(fs::remove_dir_all(&dir));
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// Середина верха блока под этой клеткой
+fn on_top([x, y, z]: Cell) -> Point {
+    Point::new(f64::from(x) + 0.5, f64::from(y) - 0.02, f64::from(z) + 0.5)
+}
+
+/// Всё, что обещано игроку: дерево, стена, смерть, вещи назад
+fn story(r: &mut Robot) -> (Cell, Item) {
+    assert_eq!(r.s.hp, 20);
+    r.down("KeyT");
+    r.up("KeyT");
+    r.tick();
+    r.s.chat.input.as_mut().unwrap().insert("привет");
+    r.s.send_chat();
+    r.until(5.0, "своё слово в чате", |s| s.chat.lines.iter().any(|l| l.text == "привет"));
+
+    let log = r.find(|n| n.ends_with("log"), 40);
+    let [x, y, z] = log;
+    r.walk(super::middle(log), 2.2);
+    // Нижние поленья ствола
+    let mut low = y;
+    while tables().blocks[r.s.world.get(x, low - 1, z) as usize].name.ends_with("log") {
+        low -= 1;
+    }
+    let item = Item::of_block(r.s.world.get(x, low, z)).unwrap();
+    for i in 0..2 {
+        r.dig([x, low + i, z]);
+    }
+    r.collect();
+    assert!(r.count(item) >= 2, "поленьев {}", r.count(item));
+
+    // Стена в два полена рядом с собой
+    let slot = r.s.inv.slots[..9].iter().position(|s| s.is_some_and(|s| s.item == item)).unwrap();
+    r.tap(["Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9"][slot]);
+    let spot = free_spot(r);
+    let have = r.count(item);
+    for i in 0..2 {
+        let [x, y, z] = [spot[0], spot[1] + i, spot[2]];
+        r.look(on_top([x, y, z]));
+        r.tick();
+        r.tick();
+        r.tap("Mouse2");
+        assert_eq!(Item::of_block(r.s.world.get(x, y, z)), Some(item), "полено не встало сразу: {:?}", r.s.notice);
+        r.until(5.0, "сервер подтвердил полено", |s| s.unsure.is_empty() && s.pending.is_empty());
+        r.wait(0.3);
+    }
+    assert_eq!(r.count(item), have - 2);
+    r.dig([spot[0], spot[1] + 1, spot[2]]);
+    r.collect();
+    let have = r.count(item);
+
+    // Сумка открылась, стопку взяли и вернули
+    r.tap("KeyE");
+    assert!(matches!(r.s.window, Some(Window::Bag)) && !r.s.live());
+    let slot = r.s.inv.slots.iter().position(|s| s.is_some_and(|s| s.item == item)).unwrap();
+    r.s.bag_act(Action::Click(slot, Button::Left));
+    assert_eq!(r.s.inv.cursor.map(|s| s.item), Some(item));
+    r.tap("KeyE");
+    assert!(r.s.window.is_none() && r.s.inv.cursor.is_none());
+    assert_eq!(r.count(item), have);
+
+    // Умер — вещи остались там, где стоял
+    let died = r.s.player.pos;
+    r.s.damage(30, "Вы разбились", None);
+    assert!(r.s.dead());
+    r.until(8.0, "возродился", |s| !s.dead());
+    r.until(5.0, "вещи отмечены", |s| s.graves.len() == 1);
+    assert_eq!((r.s.hp, r.count(item)), (20, 0));
+    assert!(r.lines().iter().any(|l| l.starts_with("Вы разбились")), "{:?}", r.lines());
+    r.walk(died, 0.6);
+    r.wait(0.5);
+    r.gather(); // часть уже поднята по дороге
+    r.until(8.0, "вещи собраны", |s| s.graves.is_empty());
+    r.until(5.0, "вещи в сумке", |s| s.inv.slots.iter().flatten().any(|s| s.item == item));
+    assert_eq!(r.count(item), have);
+    (spot, item)
+}
+
+fn returned(r: &Robot, (spot, item): (Cell, Item), at: Point, have: i32) {
+    assert_eq!(Item::of_block(r.s.world.get(spot[0], spot[1], spot[2])), Some(item), "стена не сохранилась");
+    assert_eq!(r.count(item), have);
+    assert!(r.s.player.pos.distance(at) < 1.5, "{:?} вместо {at:?}", r.s.player.pos);
+}
+
+/// Свободная клетка рядом, верх опоры которой виден. Компьютер бывает занят, и робот ещё не встал: ищет несколько секунд
+fn free_spot(r: &mut Robot) -> Cell {
+    for _ in 0..12 {
+        if let Some(cell) = look_around(r) {
+            return cell;
+        }
+        r.wait(0.4);
+    }
+    panic!("рядом нет свободного места: робот в {:?}, на земле — {}", r.s.player.pos, r.s.player.on_ground);
+}
+
+fn look_around(r: &mut Robot) -> Option<Cell> {
+    let p = r.s.player.pos;
+    let (gx, gz) = (floor(p.x), floor(p.z));
+    for d in [2, 3] {
+        for [dx, dz] in [[d, 0], [-d, 0], [0, d], [0, -d], [d, 1], [1, d], [-d, 1], [1, -d], [2, d], [-2, -d], [d, -2], [-d, 2]] {
+            for y in [floor(p.y), floor(p.y) - 1, floor(p.y) + 1] {
+                let (x, z) = (gx + dx, gz + dz);
+                r.look(on_top([x, y, z]));
+                r.tick();
+                r.tick();
+                let seen = r.s.target.is_some_and(|t| t.cell() == [x, y - 1, z] && t.normal == [0, 1, 0]);
+                let w = &r.s.world;
+                if seen && w.get(x, y, z) == AIR && w.get(x, y + 1, z) == AIR {
+                    return Some([x, y, z]);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Сундук: поставить, положить стопку, закрыть, открыть, забрать
+fn chest(r: &mut Robot) {
+    let item = |n: &str| Item::find(n).unwrap();
+    for (slot, name) in ["chest", "bread"].into_iter().enumerate() {
+        r.s.bag_act(Action::CreativeSet(slot, item(name)));
+    }
+    r.tap("Digit1");
+    let spot = free_spot(r);
+    r.look(on_top(spot));
+    r.tick();
+    r.tick();
+    r.tap("Mouse2");
+    // Как он повернётся, решает сервер, поэтому заранее его не видно
+    r.until(5.0, "сундук встал", |s| {
+        tables().home[s.world.get(spot[0], spot[1], spot[2]) as usize].as_ref().is_some_and(|h| h.item == "chest")
+    });
+    r.wait(0.4);
+    let [x, y, z] = spot.map(f64::from);
+    let open = |r: &mut Robot| -> Vec<Option<(Item, u32)>> {
+        r.look(Point::new(x + 0.5, y + 0.4, z + 0.5));
+        r.tick();
+        r.tick();
+        assert_eq!(r.s.target.map(|t| t.cell()), Some(spot), "под прицелом не сундук");
+        r.tap("Mouse2");
+        r.until(5.0, "сундук открылся", |s| matches!(s.window, Some(Window::Chest(_))));
+        inside(r)
+    };
+    fn inside(r: &Robot) -> Vec<Option<(Item, u32)>> {
+        let Some(Window::Chest(c)) = &r.s.window else { panic!("окно закрылось") };
+        c.slots.iter().map(|s| s.map(|s| (s.item, s.n))).collect()
+    }
+    let full = |r: &Robot| inside(r).into_iter().flatten().collect::<Vec<_>>();
+    assert!(open(r).iter().all(Option::is_none));
+    let bread = r.count(item("bread"));
+    assert!(bread > 0);
+    r.s.chest_move(1, None);
+    r.until(5.0, "хлеб в сундуке", |s| matches!(&s.window, Some(Window::Chest(c)) if c.slots.iter().flatten().count() == 1));
+    assert_eq!((full(r), r.count(item("bread"))), (vec![(item("bread"), bread as u32)], 0));
+    r.tap("Escape");
+    assert!(r.s.window.is_none() && !r.s.paused);
+    r.wait(0.5);
+    let at = open(r).iter().position(Option::is_some).expect("сундук опустел");
+    r.s.chest_move(dreamland_core::items::inventory::MAIN_END + at, None);
+    r.until(5.0, "хлеб снова в сумке", |s| matches!(&s.window, Some(Window::Chest(c)) if c.slots.iter().all(Option::is_none)));
+    assert_eq!(r.count(item("bread")), bread);
+    r.tap("Escape");
+}
+
+fn new_world(root: &Path) -> PathBuf {
+    world(root, false)
+}
+
+fn world(root: &Path, creative: bool) -> PathBuf {
+    let info = worlds::create(root, "Проверка", creative, Difficulty::Peaceful, "лес у дома").unwrap();
+    root.join(info.id)
+}
+
+#[test]
+fn alone_with_a_server_next_door() {
+    let root = folder("alone");
+    let dir = new_world(&root);
+    let start = || Server::start(Host::new(dir.clone(), Options { local: true, ..Options::default() })).unwrap();
+    let server = start();
+    let mut r = Robot::enter(Link::local(server.connect(), "Робот"), true);
+    let made = story(&mut r);
+
+    // Пауза останавливает свой мир
+    r.tap("Escape");
+    assert!(r.s.paused);
+    let t = r.s.time;
+    r.wait(0.5);
+    assert!((r.s.time - t).abs() < 0.2, "время идёт на паузе");
+    r.tap("Escape");
+    assert!(!r.s.paused);
+    r.wait(0.5);
+    assert!(r.s.time > t + 0.3);
+
+    let (at, have) = (r.s.player.pos, r.count(made.1));
+    drop(r);
+    assert!(server.stop());
+    let server = start();
+    let r = Robot::enter(Link::local(server.connect(), "Робот"), false);
+    returned(&r, made, at, have);
+    drop(r);
+    server.stop();
+    drop(fs::remove_dir_all(root));
+}
+
+/// Провод между игрой и сервером, который можно выдернуть
+struct Wire {
+    port: u16,
+    lines: Arc<Mutex<Vec<TcpStream>>>,
+}
+
+impl Wire {
+    fn new(to: u16) -> Self {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let lines = Arc::<Mutex<Vec<TcpStream>>>::default();
+        let all = lines.clone();
+        thread::spawn(move || {
+            for a in l.incoming().flatten() {
+                let Ok(b) = TcpStream::connect(("127.0.0.1", to)) else { continue };
+                all.lock().unwrap().extend([a.try_clone().unwrap(), b.try_clone().unwrap()]);
+                for (mut from, mut to) in [(a.try_clone().unwrap(), b.try_clone().unwrap()), (b, a)] {
+                    thread::spawn(move || {
+                        drop(std::io::copy(&mut from, &mut to));
+                        drop(to.shutdown(Shutdown::Both));
+                    });
+                }
+            }
+        });
+        Self { port, lines }
+    }
+
+    fn cut(&self) {
+        for s in self.lines.lock().unwrap().drain(..) {
+            drop(s.shutdown(Shutdown::Both));
+        }
+    }
+}
+
+fn address(port: u16) -> Address {
+    Address { host: "127.0.0.1".into(), port, label: String::new() }
+}
+
+/// По сети: та же история, обрыв связи и возвращение
+fn far_away(port: u16) -> (Cell, Item, Point, i32) {
+    let wire = Wire::new(port);
+    let mut r = Robot::enter(Link::net(address(wire.port), "Робот", None), false);
+    let made = story(&mut r);
+    wire.cut();
+    r.until(10.0, "заметил обрыв", |s| s.lost_text().is_some());
+    r.until(20.0, "вернулся", |s| s.chat.lines.iter().any(|l| l.text == "Связь восстановлена."));
+    assert!(r.s.lost.is_none());
+    r.until(20.0, "мир снова здесь", |s| s.world.settled());
+    r.wait(0.5);
+    let (at, have) = (r.s.player.pos, r.count(made.1));
+    returned(&r, made, at, have);
+
+    // Второй игрок видит первого, их слова доходят
+    let b = Robot::enter(Link::net(address(port), "Гость", None), false);
+    r.wait(0.3);
+    assert_eq!(b.s.remotes.list.values().map(|p| p.nick.as_str()).collect::<Vec<_>>(), ["Робот"]);
+    b.s.command("вижу тебя");
+    r.until(5.0, "слова гостя", |s| s.chat.lines.iter().any(|l| l.text == "вижу тебя"));
+    (made.0, made.1, at, have)
+}
+
+#[test]
+fn over_the_net() {
+    let root = folder("net");
+    let dir = new_world(&root);
+    let start = || {
+        let mut server = Server::start(Host::new(dir.clone(), Options::default())).unwrap();
+        server.listen(Open { host: std::net::Ipv4Addr::LOCALHOST, port: 0, name: None }).unwrap();
+        server
+    };
+    let server = start();
+    let (spot, item, at, have) = far_away(server.port().unwrap());
+    server.stop();
+    let server = start();
+    let r = Robot::enter(Link::net(address(server.port().unwrap()), "Робот", None), false);
+    returned(&r, (spot, item), at, have);
+    drop(r);
+    server.stop();
+    drop(fs::remove_dir_all(root));
+}
+
+/// Прежний сервер на JavaScript
+struct Old(Child, u16);
+
+impl Old {
+    fn start(dir: &Path) -> Self {
+        let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut c = Command::new("node")
+            .arg(here.join("golden/port/old-server.mjs"))
+            .args([here.join("reference"), dir.into()])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("нужен Node");
+        let mut line = String::new();
+        BufReader::new(c.stdout.take().unwrap()).read_line(&mut line).unwrap();
+        let port = line.trim().strip_prefix("порт ").and_then(|p| p.parse().ok()).expect("прежний сервер не поднялся");
+        Self(c, port)
+    }
+
+    fn stop(mut self) {
+        drop(self.0.stdin.take().map(|mut i| i.write_all(b"stop\n")));
+        assert!(self.0.wait().unwrap().success());
+    }
+}
+
+#[test]
+#[ignore = "нужны Node и прежняя игра в reference"]
+fn on_the_old_server() {
+    let root = folder("old");
+    let dir = new_world(&root);
+    let old = Old::start(&dir);
+    let (spot, item, at, have) = far_away(old.1);
+    old.stop();
+    // Мир, в котором играли на прежнем сервере, открывает новый
+    let server = Server::start(Host::new(dir.clone(), Options { local: true, ..Options::default() })).unwrap();
+    let r = Robot::enter(Link::local(server.connect(), "Робот"), false);
+    returned(&r, (spot, item), at, have);
+    drop(r);
+    server.stop();
+    drop(fs::remove_dir_all(root));
+}
+
+#[test]
+fn chest_next_door() {
+    let root = folder("chest");
+    let dir = world(&root, true);
+    let server = Server::start(Host::new(dir, Options { local: true, ..Options::default() })).unwrap();
+    let mut r = Robot::enter(Link::local(server.connect(), "Робот"), false);
+    chest(&mut r);
+    drop(r);
+    server.stop();
+    drop(fs::remove_dir_all(root));
+}
+
+#[test]
+#[ignore = "нужны Node и прежняя игра в reference"]
+fn chest_on_the_old_server() {
+    let root = folder("old-chest");
+    let old = Old::start(&world(&root, true));
+    let mut r = Robot::enter(Link::net(address(old.1), "Робот", None), false);
+    chest(&mut r);
+    drop(r);
+    old.stop();
+    drop(fs::remove_dir_all(root));
+}
+
+#[test]
+fn kicked_for_good() {
+    let root = folder("kick");
+    let dir = new_world(&root);
+    let server = Server::start(Host::new(dir, Options { local: true, ..Options::default() })).unwrap();
+    let mut r = Robot::enter(Link::local(server.connect(), "Робот"), false);
+    server.stop();
+    r.until(5.0, "узнал, что мира больше нет", |s| s.ended.is_some());
+    assert_eq!(
+        r.s.ended,
+        Some(End {
+            message: Some("Ошибка игры. Мир можно перезапустить.".into()), retry: false, restart: true
+        })
+    );
+    drop(fs::remove_dir_all(root));
+}

@@ -1,0 +1,19 @@
+[package]
+name = "dreamland-core"
+description = "dreamland: блоки, мир, свет, сборка чанков — без окна, сети и видеокарты"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+libm.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+sha2.workspace = true
+flate2.workspace = true
+
+[lints]
+workspace = true

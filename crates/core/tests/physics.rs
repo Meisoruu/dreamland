@@ -4,7 +4,7 @@ mod common;
 
 use common::{Cells, Numbers, json};
 use dreamland_core::blocks::shapes::{contains_point, for_each_box, in_water, intersects, model_hit, ray_box};
-use dreamland_core::blocks::{CACTUS, CAMPFIRE_LIT, Id, WATER, tables};
+use dreamland_core::blocks::{CACTUS, CAMPFIRE_LIT, DIAMOND_ORE, Id, WATER, tables};
 use dreamland_core::math::{Mulberry32, Point};
 use dreamland_core::physics::player::{Input, Player};
 
@@ -12,7 +12,7 @@ use dreamland_core::physics::player::{Input, Player};
 fn shapes_match() {
     let mut want = Numbers::load("shapes.bin.gz");
     let mut r = Mulberry32::new(77);
-    for id in 0..tables().blocks.len() as Id {
+    for id in 0..DIAMOND_ORE {
         let name = &tables().blocks[id as usize].name;
         want.same(f64::from(u8::from(intersects(id, 0, 0, 0, None))), name);
         let mut boxes = Vec::new();

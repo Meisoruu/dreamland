@@ -361,7 +361,7 @@ impl Renderer {
         let Some(world) = self.targets.as_ref().map(|t| t.world) else { return Stats::default() };
         let start = Instant::now();
         self.look(gpu, frame, size, world);
-        self.props.cast(gpu, std::iter::once(frame.cast).chain(frame.close.iter().map(|c| c.cast)));
+        self.props.cast(gpu, &self.layouts, std::iter::once(frame.cast).chain(frame.close.iter().map(|c| c.cast)));
         self.lines.write(gpu, frame.lines);
         let paper = &mut *frame.paper;
         self.sheet.write(gpu, &self.layouts, size, &paper.quads, &mut paper.atlas);
@@ -457,6 +457,7 @@ impl Renderer {
         self.layer(&mut pass, &p.cutout, cubes, &seen[1], stats);
         self.layer(&mut pass, &p.detail, frees, &seen[2], stats);
         self.props.draw(&mut pass, &p.things, (0, frame.cast), stats, whole);
+        self.props.dance(&mut pass, &p.puppets[0], (0, frame.cast), stats);
         pass.set_pipeline(&p.sky);
         pass.draw(0..3, 0..1);
         if frame.view.sky.stars > 0.005 {
@@ -578,6 +579,7 @@ impl Renderer {
             pass.set_viewport(x, y, w, h, deep[0], deep[1]);
             pass.set_bind_group(0, &self.closes[n].group, &[]);
             self.props.draw(pass, &p.close, (n + 1, close.cast), stats, whole);
+            self.props.dance(pass, &p.puppets[1], (n + 1, close.cast), stats);
             self.props.draw(pass, &p.close, (n + 1, close.cast), stats, |paint| !whole(paint));
             pass.set_viewport(0.0, 0.0, size.0 as f32, size.1 as f32, 0.0, 1.0);
         }

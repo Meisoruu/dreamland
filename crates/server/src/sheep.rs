@@ -2,12 +2,14 @@
 //! Думают только животные рядом с игроками — остальные стоят как были. Игрокам — состояние пачками.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::LazyLock;
 
 use dreamland_core::blocks::shapes::Blocks;
 use dreamland_core::blocks::{AIR, DIRT, GRASS, tables};
 use dreamland_core::config::{CHUNK, HEIGHT};
 use dreamland_core::js;
 use dreamland_core::math::{Mulberry32, Point, cents, hypot2};
+use dreamland_core::mobs::cow::GAIT;
 use dreamland_core::mobs::sheep::faces::Face;
 use dreamland_core::mobs::sheep::{
     ALERT_R, Ctx, Event, FLEE_TIME, HP, Herd, Pack, SPREAD_R, Segment, Sheep, Spot, State, Watcher,
@@ -78,7 +80,9 @@ impl Animal {
         } else {
             1
         };
-        let flags = sheared | (i32::from(s.kind) << 2) | (s.young << 4) | (s.coat << 8);
+        // Свой клип коровы — номер с единицы. Прежние игры этих битов не читают и смотрят на `clip`
+        let cow = s.cow.as_ref().map_or(0, |c| c.anim as i32 + 1);
+        let flags = sheared | (i32::from(s.kind) << 2) | (s.young << 4) | (s.coat << 8) | (cow << 16);
         [
             f64::from(s.id),
             f64::from(s.state as u8),
@@ -168,6 +172,8 @@ pub struct Flock {
     pub list: Vec<Animal>,
     /// Стада появляются сами при загрузке чанков (в проверках можно выключить)
     pub natural: bool,
+    /// Коровы думают как в прежней игре: только для сверки с её записями
+    pub classic: bool,
     seed: i32,
     pub next_id: i32,
     pub next_herd: i32,
@@ -202,9 +208,11 @@ fn surface(w: &(impl Blocks + ?Sized), x: i32, z: i32) -> Option<(i32, u16)> {
 
 impl Flock {
     pub fn new(seed: i32) -> Self {
+        LazyLock::force(&GAIT); // модель коровы читается долго — не посреди шага мира
         Self {
             list: Vec::new(),
             natural: true,
+            classic: false,
             seed,
             next_id: 1,
             next_herd: 1,
@@ -216,12 +224,23 @@ impl Flock {
         }
     }
 
+    /// Стада, где коровы живут по-старому, — для сверки с записями прежней игры
+    pub fn classic(seed: i32) -> Self {
+        Self { classic: true, ..Self::new(seed) }
+    }
+
     pub fn get(&self, id: i32) -> Option<&Animal> {
         self.list.iter().find(|a| a.id() == id)
     }
 
     pub fn get_mut(&mut self, id: i32) -> Option<&mut Animal> {
         self.list.iter_mut().find(|a| a.id() == id)
+    }
+
+    fn come_alive(&mut self, i: usize) {
+        if !self.classic {
+            self.list[i].body.come_alive(self.clock);
+        }
     }
 
     /// Из level.json: `{ s: [[…], …], c: [чанки], g: [[x, y, z, секунд], …], n, h }`
@@ -375,6 +394,7 @@ impl Flock {
                 }
             }
             let (x, z) = centers[group];
+            self.come_alive(i);
             let s = &mut self.list[i].body;
             s.step(&mut Ctx {
                 world: w,
@@ -455,6 +475,7 @@ impl Flock {
     pub fn hit(&mut self, id: i32, damage: f64, x: f64, z: f64, clock: f64) -> Option<(bool, Animal)> {
         let i = self.list.iter().position(|a| a.id() == id)?;
         self.clock = self.clock.max(clock);
+        self.come_alive(i);
         let dead = self.list[i].body.hurt(damage, x, z, clock);
         let at = self.list[i].body.pos();
         self.spread(at.x, at.z, (x, z), &[]);
@@ -465,7 +486,9 @@ impl Flock {
     /// Команда хоста или фермы: включить состояние
     pub fn set_state(&mut self, id: i32, name: &str, from: Option<&Watcher>, random: &mut Mulberry32) -> bool {
         let clock = self.clock;
-        let Some(a) = self.get_mut(id) else { return false };
+        let Some(i) = self.list.iter().position(|a| a.id() == id) else { return false };
+        self.come_alive(i);
+        let a = &mut self.list[i];
         if !a.body.force(name, clock, from, random) {
             return false;
         }

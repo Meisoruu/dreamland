@@ -48,7 +48,8 @@ fn replay(n: usize, run: &Value, feeds: &[Option<Item>]) {
     let seed = int(&run["seed"]);
     let mut w = world(&format!("flock{n}"), &run["level"]);
     let mut random = Mulberry32::new(seed as u32 + 1);
-    let mut flock = Flock::new(seed);
+    // Записи сделала прежняя игра: коровы в ней жили по-овечьи
+    let mut flock = Flock::classic(seed);
     let mut herds = Vec::new();
     let (x, z) = (int(&run["center"][0]), int(&run["center"][1]));
     assert_eq!(Spawn { ..w.spawn }, w.generator.find_spawn());
@@ -131,7 +132,7 @@ fn replay(n: usize, run: &Value, feeds: &[Option<Item>]) {
                 _ => {
                     let saved = flock.save();
                     assert!(alike(&saved, &a[1]), "сохранение, {here}\nсейчас {saved}\nбыло   {}", a[1]);
-                    flock = Flock::new(seed);
+                    flock = Flock::classic(seed);
                     flock.load(&a[1]);
                 }
             }

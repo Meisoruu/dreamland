@@ -6,9 +6,9 @@ mod around;
 use std::collections::HashMap;
 
 use dreamland_art::gear::{self, Part as Limb};
-use dreamland_art::icons::{block_icon, flat_icon};
+use dreamland_art::icons::{block_icon, flat_icon, morsel};
 use dreamland_art::models::{self, Limb as Part};
-use dreamland_art::shelf::{Actor, Cast, LinePoint, MeshId, Paint, Picture, PictureId, Shelf};
+use dreamland_art::shelf::{Actor, Cast, LinePoint, Mesh, MeshId, Paint, Picture, PictureId, Shelf, Vertex};
 use dreamland_core::base64;
 use dreamland_core::blocks::{Id, LANTERN, is_model_item, tables};
 use dreamland_core::items::Item;
@@ -18,6 +18,7 @@ use glam::{DAffine3, DMat3, DQuat, DVec3, EulerRot};
 
 use crate::drops::Lying;
 use crate::figure::{Figure, Remote, at};
+use crate::flask::{self, Bottle};
 use crate::hand::{PX, like_stone};
 use crate::light::item_light;
 use crate::pack::Portrait;
@@ -63,6 +64,11 @@ pub struct Props {
     /// Надетые вещи по частям; второе — для тонких рук. `true` — часть светится сама
     worn: HashMap<(Item, bool), Vec<(Limb, bool, MeshId)>>,
     models: around::Models,
+    /// Бутылка: стекло, шнурок, пробка; треугольник воды
+    bottle: [(MeshId, PictureId); 3],
+    drop: MeshId,
+    /// Объёмная еда по числу укусов
+    food: HashMap<(Item, usize), (MeshId, PictureId)>,
     /// Скины: свой, присланные и нарисованные по нику
     skins: HashMap<String, (PictureId, bool)>,
     /// Предметы кадра с ключом для сортировки: одинаковые рисуются вместе
@@ -116,8 +122,15 @@ impl Props {
         let white = shelf.picture(Picture { width: 1, height: 1, pixels: vec![255; 4] });
         let gear = shelf.picture(gear::sheet());
         let models = around::Models::new(&mut shelf);
+        let bottle = models::bottle().map(|t| (shelf.mesh(t.mesh()), shelf.picture(t.picture)));
+        let corner = |x: f32, y: f32| Vertex { at: [x, y, 0.0], normal: [0.0, 0.0, 1.0], uv: [0.5; 2], color: [1.0; 3] };
+        let drop =
+            shelf.mesh(Mesh { vertices: vec![corner(0.0, 0.0), corner(1.0, 0.0), corner(0.0, 1.0)], index: vec![0, 1, 2] });
         Self {
             models,
+            bottle,
+            drop,
+            food: HashMap::new(),
             shelf,
             atlas,
             cracks,
@@ -224,9 +237,50 @@ impl Props {
         }
     }
 
+    /// Бутылка с водой: сначала вода и пробка, поверх — стекло
+    fn pour(&mut self, b: &Bottle, light: Rgb, near: bool) {
+        let look = Dress { light, lit: near, fog: !near, ..PLAIN };
+        let [glass, cord, cork] = self.bottle;
+        self.put(glass.0, glass.1, b.at, Dress { paint: Paint::Glass, ..look });
+        self.put(cord.0, cord.1, b.at, look);
+        if let Some(place) = b.cork {
+            self.put(cork.0, cork.1, place, look);
+        }
+        let turn = b.at.matrix3;
+        let up = (turn.transpose() * b.up).normalize_or(DVec3::Y);
+        let [deep, top] = (if b.dirty { [0x6b_6a35, 0x94_9250] } else { [0x3f_9ede, 0x9a_dcff] }).map(hex);
+        for f in flask::water(b.level, up) {
+            let normal = (turn * f.normal).normalize();
+            // Бока светлее к свету: слева-сверху, как у руки
+            let shade = 0.82 + 0.26 * normal.dot(DVec3::new(-0.457, 0.762, 0.457));
+            let color = if f.top { top } else { deep.map(|c| c * shade) };
+            let place = b.at * DAffine3::from_cols(f.at[1] - f.at[0], f.at[2] - f.at[0], f.normal, f.at[0]);
+            let light = std::array::from_fn(|k| color[k] * light[k]);
+            self.put(self.drop, self.white, place, Dress { paint: Paint::Both, light, fog: !near, ..PLAIN });
+        }
+    }
+
+    /// Еда перед глазами: объёмная, с откушенными краями
+    fn food(&mut self, item: Item, bites: usize, hand: DAffine3, light: Rgb) {
+        let bites = if flask::is_dish(item) { 0 } else { bites };
+        let (mesh, picture) = *self.food.entry((item, bites)).or_insert_with(|| {
+            let t = morsel(item, bites);
+            (self.shelf.mesh(t.mesh()), self.shelf.picture(t.picture))
+        });
+        let turn = DQuat::from_rotation_y(-0.55);
+        let place = DAffine3::from_scale_rotation_translation(DVec3::splat(FLAT), turn, DVec3::new(0.0, 0.09, -0.1));
+        self.put(mesh, picture, hand * place, Dress { light, lit: true, fog: false, cut: 0.45, ..PLAIN });
+    }
+
     /// Предмет в руке: `hand` — место ладони; `near` — перед глазами, иначе у модели игрока
     fn held(&mut self, item: Item, hand: DAffine3, light: Rgb, near: bool, now: f64) {
         let light = item_light(light, Some(item));
+        if flask::is_flask(item) {
+            // В руке у модели игрока: стоит в кулаке, вода по горизонту
+            let at = hand * DAffine3::from_translation(DVec3::new(0.0, -0.1, 0.0));
+            let (level, dirty) = item.info().dirty.map_or((0.0, false), |d| (1.0, d));
+            return self.pour(&Bottle { at, cork: Some(at), level, dirty, up: DVec3::Y }, light, near);
+        }
         let turn = DQuat::from_rotation_y(-0.55);
         let place = |size: f64, up: f64| {
             let to = if near { DVec3::new(0.0, 0.09 + up, -0.1) } else { DVec3::Y * up };
@@ -385,7 +439,7 @@ impl Props {
             let skin = self.skin(&s.nick, s.skin.as_deref());
             self.figure(&s.me, s.my_root(), 0.0, skin, s.hand_light.color, s.now);
         }
-        self.around(s);
+        self.around(s, cast);
         if let Some(d) = &s.dig {
             let place = DAffine3::from_translation(DVec3::from_array(d.cell.map(|v| f64::from(v) + 0.5))) * scaled(1.004);
             let stage = (d.progress * f64::from(models::CRACKS)).floor().clamp(0.0, 9.0) as f32 / models::CRACKS as f32;
@@ -432,8 +486,11 @@ impl Props {
         if let Some(left) = shot.left {
             self.put(self.bodies[usize::from(slim)].limbs[3], picture, left, look);
         }
-        if let (Some(item), Some(at)) = (shot.item, shot.at) {
-            self.held(item, at, light, true, s.now);
+        match (shot.item, shot.at) {
+            _ if shot.bottle.is_some() => shot.bottle.iter().for_each(|b| self.pour(b, light, true)),
+            (Some(item), Some(at)) if flask::is_food(item) => self.food(item, shot.bites, at, light),
+            (Some(item), Some(at)) => self.held(item, at, light, true, s.now),
+            _ => {}
         }
         self.finish(cast);
     }

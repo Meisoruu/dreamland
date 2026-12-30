@@ -10,7 +10,7 @@ import path from 'node:path';
 
 const [, , old, exe, dirArg, shot] = process.argv, dir = path.resolve(dirArg);
 const tools = createRequire(path.resolve(process.env.GAME_TOOLS, 'package.json')), { _electron } = tools('playwright');
-const home = path.join(dir, 'launcher'), worlds = path.join(dir, 'worlds-data'), version = '2.0.0', file = `dreamland-${version}-portable.exe`;
+const home = path.join(dir, 'launcher'), worlds = path.join(dir, 'worlds-data'), version = /^version = "([^"]+)"/m.exec(fs.readFileSync(new URL('../../Cargo.toml', import.meta.url), 'utf8'))[1], file = `dreamland-${version}-portable.exe`;
 const place = path.join(home, 'versions', version);
 fs.mkdirSync(place, { recursive: true });
 fs.mkdirSync(worlds, { recursive: true });
@@ -37,7 +37,7 @@ try {
   await page.waitForTimeout(500);
   await page.screenshot({ path: shot });
   const state = await page.evaluate(() => window.launcher.state());
-  say('лаунчер видит версию 2.0.0 как скачанную', state.versions.some((v) => v.version === '2.0.0' && v.installed));
+  say(`лаунчер видит версию ${version} как скачанную`, state.versions.some((v) => v.version === version && v.installed));
   const from = Date.now();
   await page.click('#go'); // «Играть»
   await until('окно лаунчера спряталось', async () => !(await visible()));
@@ -50,7 +50,7 @@ try {
   await until('лаунчер вернулся', visible);
   const log = fs.readFileSync(path.join(worlds, 'logs', 'kubomir.log'), 'utf8');
   say('в журнале нет ошибок', !/ошибк|сбой|error/i.test(log.replace(/без ошибок/g, '')));
-  say('общая папка миров перешла к 2.0.0', JSON.parse(fs.readFileSync(path.join(home, 'settings.json'), 'utf8')).newestPlayed === '2.0.0');
+  say(`общая папка миров перешла к ${version}`, JSON.parse(fs.readFileSync(path.join(home, 'settings.json'), 'utf8')).newestPlayed === version);
   console.log(log);
 } finally {
   await app.close();

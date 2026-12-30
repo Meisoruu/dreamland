@@ -8,7 +8,7 @@ use dreamland_core::math::{Point, cents, clamp, cos, hypot, hypot2, sin};
 use dreamland_core::mobs::enemies::{Difficulty, Kind};
 use dreamland_core::mobs::sheep::Watcher;
 use dreamland_core::mobs::sheep::faces::Face;
-use dreamland_core::mobs::sheep::rig::{HITBOX, to_local};
+use dreamland_core::mobs::sheep::rig::to_local;
 use dreamland_core::protocol::Cell;
 use dreamland_core::protocol::from_server::FromServer;
 
@@ -271,7 +271,7 @@ impl Game {
             return;
         }
         // Хитбокс повёрнут вместе с животным
-        let (b, sheep) = (&*HITBOX, a.id());
+        let (b, sheep) = (a.body.hitbox(), a.id());
         let p = to_local(s.eyes(), a.body.pos(), a.body.yaw);
         let lo = Point::new(b.x[0] - SLACK, b.y[0], b.z[0] - SLACK);
         let q = nearest(p, lo, Point::new(b.x[1] + SLACK, b.y[1] + SLACK, b.z[1] + SLACK));

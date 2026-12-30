@@ -73,6 +73,14 @@ const IRON: [Row; 5] = [
     ("iron_sword", "Железный меч", &[("iron_ingot", 2), ("stick", 1)]),
 ];
 
+const DIAMOND: [Row; 5] = [
+    ("diamond_pickaxe", "Алмазная кирка", &[("diamond", 3), ("stick", 2)]),
+    ("diamond_axe", "Алмазный топор", &[("diamond", 3), ("stick", 2)]),
+    ("diamond_shovel", "Алмазная лопата", &[("diamond", 1), ("stick", 2)]),
+    ("diamond_hoe", "Алмазная мотыга", &[("diamond", 2), ("stick", 2)]),
+    ("diamond_sword", "Алмазный меч", &[("diamond", 2), ("stick", 1)]),
+];
+
 /// Остальное: рецепт, название, что и сколько получается, из чего
 type Craft = (&'static str, &'static str, (&'static str, u32), &'static [(&'static str, u32)]);
 
@@ -118,6 +126,7 @@ pub static RECIPES: LazyLock<Vec<Recipe>> = LazyLock::new(|| {
     let gear = GEAR.iter().map(|g| craft(Station::Workbench)((g.id, g.title, (g.id, 1), g.needs)));
     FARM.into_iter()
         .chain(IRON)
+        .chain(DIAMOND)
         .map(single)
         .chain(LIGHTS.into_iter().map(craft(Station::Workbench)))
         .chain(gear)

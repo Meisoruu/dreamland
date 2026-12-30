@@ -2,6 +2,7 @@
 //! игре: позы сверяются с её выгрузкой (`golden/rigs.mjs`).
 
 pub mod bones;
+pub mod cow;
 pub mod flock;
 pub mod foe;
 pub mod stock;

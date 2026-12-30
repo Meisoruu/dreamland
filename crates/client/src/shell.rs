@@ -24,6 +24,7 @@ use crate::menu::{Desk, Game, Hosting, Menu, Order, Page, Status};
 use crate::pack::{Deed, Pack};
 use crate::session::{Ctx, Session, Setup, Stage, Window};
 use crate::settings::Memory;
+use crate::studio::Studio;
 use crate::ui::{Events, Key, Ui, font, rgb, rgba};
 
 /// Как часто спрашивать сеть об играх, с
@@ -122,6 +123,8 @@ pub struct Shell {
     /// Свой скин, PNG в base64
     pub skin: Option<String>,
     pub bench: Option<Check>,
+    /// Просмотрщик коровы вместо игры
+    pub studio: Option<Studio>,
     bench_text: String,
     /// Проверка началась в прошлом запуске через другой интерфейс: его FPS и отчёт
     pub first_half: Option<(String, String)>,
@@ -186,6 +189,7 @@ impl Shell {
             search_at: 0.0,
             skin: None,
             bench: None,
+            studio: None,
             bench_text: String::new(),
             first_half: None,
             cards: Vec::new(),
@@ -303,6 +307,9 @@ impl Shell {
 
     /// Нажали клавишу; `repeat` — держат и она повторяется
     pub fn press(&mut self, press: Press, repeat: bool) {
+        if let Some(st) = &mut self.studio {
+            return st.press(press.code);
+        }
         if self.open && self.menu.wants_key() {
             if !repeat && !press.code.starts_with("Mouse") {
                 self.menu.key(&press, true, &mut self.binds);
@@ -883,6 +890,14 @@ impl Shell {
     pub fn frame(&mut self, now: f64, size: (u32, u32), scale: f32) -> Vec<Ask> {
         let dt = (now - self.now).max(0.0);
         self.now = now;
+        if let Some(st) = &mut self.studio {
+            let events = std::mem::take(&mut self.events);
+            self.events = Events { at: events.at, held: events.held, ..Events::default() };
+            self.ui.begin(size, scale, now, events);
+            st.frame(&mut self.ui, now);
+            self.ui.end();
+            return Vec::new();
+        }
         self.listen();
         self.look_for_games();
         self.binds.tick(dt);

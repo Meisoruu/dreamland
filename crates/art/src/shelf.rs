@@ -79,6 +79,28 @@ impl Mesh {
     }
 }
 
+/// Вершина модели со скелетом: до четырёх костей и сколько весит каждая
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct Jointed {
+    pub at: [f32; 3],
+    pub normal: [f32; 3],
+    pub uv: [f32; 2],
+    pub joints: [u8; 4],
+    pub weights: [f32; 4],
+}
+
+/// Модель со скелетом. Кусок — своя картинка и углы подряд: откуда и сколько
+#[derive(Clone, Debug, Default)]
+pub struct Puppet {
+    pub vertices: Vec<Jointed>,
+    pub index: Vec<u16>,
+    pub parts: Vec<(PictureId, u32, u32)>,
+    pub joints: u32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct PuppetId(pub u32);
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct MeshId(pub u32);
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -89,6 +111,7 @@ pub struct PictureId(pub u32);
 pub struct Shelf {
     pub meshes: Vec<Mesh>,
     pub pictures: Vec<Picture>,
+    pub puppets: Vec<Puppet>,
 }
 
 impl Shelf {
@@ -100,6 +123,11 @@ impl Shelf {
     pub fn picture(&mut self, p: Picture) -> PictureId {
         self.pictures.push(p);
         PictureId(self.pictures.len() as u32 - 1)
+    }
+
+    pub fn puppet(&mut self, p: Puppet) -> PuppetId {
+        self.puppets.push(p);
+        PuppetId(self.puppets.len() as u32 - 1)
     }
 }
 
@@ -150,21 +178,53 @@ pub struct Batch {
     pub count: u32,
 }
 
+/// Строки матрицы кости: из исходной позы — на место от глаза
+pub type Bone = [[f32; 4]; 3];
+
+/// Один зверь со скелетом в кадре
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub struct Doll {
+    /// Линейный множитель цвета и доля тумана
+    pub color: [f32; 4],
+    /// Доля дымки
+    pub air: f32,
+    /// Первая из его матриц в общем списке
+    pub bones: u32,
+}
+
 /// Предметы кадра
 #[derive(Default)]
 pub struct Cast {
     pub actors: Vec<Actor>,
     pub batches: Vec<Batch>,
+    pub dolls: Vec<Doll>,
+    pub bones: Vec<Bone>,
+    /// Модель и сколько таких зверей подряд
+    pub troupes: Vec<(PuppetId, u32)>,
 }
 
 impl Cast {
     pub fn is_empty(&self) -> bool {
-        self.actors.is_empty()
+        self.actors.is_empty() && self.dolls.is_empty()
     }
 
     pub fn clear(&mut self) {
         self.actors.clear();
         self.batches.clear();
+        self.dolls.clear();
+        self.bones.clear();
+        self.troupes.clear();
+    }
+
+    /// Зверь со скелетом: `light` — цвет света, `fog` и `air` — доли тумана и дымки. Матриц — столько, сколько костей
+    pub fn doll(&mut self, puppet: PuppetId, [r, g, b]: [f32; 3], fog: f32, air: f32, bones: impl Iterator<Item = Bone>) {
+        self.dolls.push(Doll { color: [r, g, b, fog], air, bones: self.bones.len() as u32 });
+        self.bones.extend(bones);
+        match self.troupes.last_mut() {
+            Some(t) if t.0 == puppet => t.1 += 1,
+            _ => self.troupes.push((puppet, 1)),
+        }
     }
 
     pub fn add(&mut self, paint: Paint, mesh: MeshId, picture: PictureId, actor: Actor) {

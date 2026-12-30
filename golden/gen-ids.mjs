@@ -2,6 +2,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 const dir = import.meta.dirname, t = JSON.parse(fs.readFileSync(path.join(dir, 'tables.json'), 'utf8'));
+// Чего в прежней игре нет: новое — только в конец обоих списков
+for (const name of ['diamond_ore']) {
+  t.blocks.push({ id: t.blocks.length, name });
+  t.tileNames.push(name);
+}
 const lines = ['//! Номера блоков и плиток. Файл сделан скриптом golden/gen-ids.mjs из таблиц игры на JavaScript — руками не править.',
   '//! Порядок менять нельзя: номера лежат в сообщениях сети, новое — только в конец.', '', 'use super::Id;', ''];
 for (const b of t.blocks) lines.push(`pub const ${b.name.toUpperCase()}: Id = ${b.id};`);

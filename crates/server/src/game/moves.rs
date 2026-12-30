@@ -223,7 +223,7 @@ impl Game {
             s.loaded.insert((cx, cz));
             self.land.load(cx, cz);
             let obst = self.land.obstacles.chunk(&self.land.world, cx, cz);
-            let mods = self.land.world.chunk_mods(cx, cz).collect();
+            let mods = self.land.world.chunk_mods(cx, cz);
             self.send(id, FromServer::Chunk { cx, cz, mods, obst });
             let open: Vec<Cell> = self.sessions.values().filter_map(|s| Some(s.chest?.at)).collect();
             for p in open.into_iter().filter(|p| p[0] >> 4 == cx && p[2] >> 4 == cz) {

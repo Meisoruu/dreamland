@@ -418,10 +418,9 @@ impl Hud {
         ui.block([21.0, 13.0], &self.info, &f, most);
     }
 
-    /// Пьёт, ест или машет ведром: картинка предмета у правого края
+    /// Машет ведром: картинка предмета у правого края. Бутылка и еда — в руке, моделью
     fn held(&mut self, ui: &mut Ui, s: &Session, dt: f64) {
         let same = |a: &Hold, b: &Hold| match (a, b) {
-            (Hold::Drink(a), Hold::Drink(b)) | (Hold::Snack(a), Hold::Snack(b)) => a == b,
             (Hold::Swing(a, t), Hold::Swing(b, u)) => a == b && u >= t,
             _ => false,
         };
@@ -429,35 +428,14 @@ impl Hud {
             Some((was, t)) if same(&was, &h) => (h, t + dt),
             _ => (h, 0.0),
         });
-        let Some((hold, t)) = self.hold else { return };
+        let Some((Hold::Swing(item, t), _)) = self.hold else { return };
         let [w, h] = ui.size;
         let side = (w.min(h) * 0.2).clamp(84.0, 168.0);
-        let turn = |a: [f64; 3], b: [f64; 3], k: f64| [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * k);
         // Сдвиг в точках и поворот; у поворота — своя середина
-        let down = [0.0, f64::from(side) * 1.15, 0.0];
-        let (w64, h64) = (f64::from(w), f64::from(h));
-        let (item, [dx, dy, a]) = match hold {
-            Hold::Drink(item) => {
-                let full = SURVIVAL.drink.hold_time;
-                let up = [f64::from(side) * -0.4, f64::from(side) * -0.06, -24.0];
-                let rise = turn(down, up, ease((t / 0.3).min(1.0), EASE_OUT));
-                let tilt = ease((t / full).min(1.0), EASE_IN) * -40.0;
-                let k = ((t - 0.2).max(0.0) / 0.2) % 2.0;
-                let gulp = ease(if k > 1.0 { 2.0 - k } else { k }, EASE_IN_OUT) * -0.06 * f64::from(side);
-                (item, [rise[0], rise[1] + gulp, rise[2] + tilt])
-            }
-            Hold::Snack(item) => {
-                let k = (t / 0.39) % 2.0;
-                let k = ease(if k > 1.0 { 2.0 - k } else { k }, EASE_IN_OUT);
-                (item, turn([-0.01 * w64, -0.18 * h64, -14.0], [-0.09 * w64, -0.12 * h64, -32.0], k))
-            }
-            Hold::Swing(item, t) => {
-                let k = (t / 0.44).min(1.0);
-                let (low, high) = ([0.0, f64::from(side) * 1.2, 0.0], [-0.04 * w64, -0.18 * h64, -42.0]);
-                let part = if k < 0.5 { ease(k * 2.0, EASE) } else { 1.0 - ease(k * 2.0 - 1.0, EASE) };
-                (item, turn(low, high, part))
-            }
-        };
+        let k = (t / 0.44).min(1.0);
+        let part = if k < 0.5 { ease(k * 2.0, EASE) } else { 1.0 - ease(k * 2.0 - 1.0, EASE) };
+        let (low, high) = ([0.0, f64::from(side) * 1.2, 0.0], [-0.04 * f64::from(w), -0.18 * f64::from(h), -42.0]);
+        let [dx, dy, a] = [0, 1, 2].map(|i| low[i] + (high[i] - low[i]) * part);
         let light = s.hand_light.color.map(|v| (v.clamp(0.0, 1.0) as f32 * 16.0).round() / 16.0);
         let name = (item, light.map(f32::to_bits));
         let px = (side * ui.scale).round() as u32;

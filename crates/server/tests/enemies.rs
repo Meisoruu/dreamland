@@ -87,7 +87,7 @@ fn replay(n: usize, run: &Value, kinds: &[Kind]) {
     }
     let seed = int(&run["seed"]);
     let mut random = Mulberry32::new(seed as u32 + 2);
-    let mut flock = Flock::new(seed);
+    let mut flock = Flock::classic(seed);
     let (cx, cz) = (int(&run["center"][0]), int(&run["center"][1]));
     for x in cx - 6..=cx + 6 {
         for z in cz - 6..=cz + 6 {

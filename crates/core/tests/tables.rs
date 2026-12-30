@@ -24,10 +24,12 @@ fn truthy(v: &Value) -> bool {
 fn tiles_and_blocks_have_the_same_numbers() {
     let g = golden();
     let names: Vec<&str> = g["tileNames"].as_array().unwrap().iter().map(|n| n.as_str().unwrap()).collect();
-    assert_eq!(names, TILE_NAMES);
+    // Прежние номера те же; новое, чего в прежней игре нет, — только в конце
+    assert_eq!(names, TILE_NAMES[..names.len()]);
+    assert_eq!(TILE_NAMES[names.len()..], ["diamond_ore"]);
     let t = tables();
     let list = g["blocks"].as_array().unwrap();
-    assert_eq!(list.len(), t.blocks.len());
+    assert_eq!(t.blocks[list.len()..].iter().map(|b| b.name.as_str()).collect::<Vec<_>>(), ["diamond_ore"]);
     for (js, rs) in list.iter().zip(&t.blocks) {
         let kind = match rs.kind {
             Kind::Air => "air",
@@ -46,10 +48,16 @@ fn tiles_and_blocks_have_the_same_numbers() {
 #[test]
 fn property_tables_match() {
     let (g, t) = (golden(), tables());
-    let same = |key: &str, ours: Vec<f64>| {
+    let same = |key: &str, mut ours: Vec<f64>| {
         let js = nums(&g[key]);
+        // Последним стоит алмазная руда: в прежней игре её нет
+        let new = usize::from(blocks::DIAMOND_ORE);
+        if js.len() == new {
+            ours.truncate(new);
+        }
+        let row = js.len() / 512; // чисел на один блок в таблицах на все номера
         for (i, (a, b)) in js.iter().zip(&ours).enumerate() {
-            assert_eq!(a, b, "{key}[{i}]");
+            assert!(a == b || (row > 0 && i / row == new), "{key}[{i}]: {b}, а было {a}");
         }
         assert_eq!(js.len(), ours.len(), "{key}");
     };

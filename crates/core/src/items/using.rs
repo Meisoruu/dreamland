@@ -200,15 +200,16 @@ impl UseControl {
         };
         cur.t += dt;
         let Some(w) = cur.water else {
+            let open = cfg.drink.open_time;
             loop {
-                let next = GULP_FIRST + f64::from(cur.gulps) * GULP_EVERY;
-                if cur.t < next || next >= cfg.drink.hold_time {
+                let next = open + GULP_FIRST + f64::from(cur.gulps) * GULP_EVERY;
+                if cur.t < next || next >= open + cfg.drink.hold_time {
                     break;
                 }
                 cur.gulps += 1;
                 on.push(Effect::Gulp);
             }
-            if cur.t < cfg.drink.hold_time {
+            if cur.t < open + cfg.drink.hold_time {
                 return;
             }
             *seq += 1;
@@ -250,6 +251,11 @@ impl UseControl {
 
     pub fn drinking(&self) -> bool {
         self.now.is_some_and(|g| g.water.is_none())
+    }
+
+    /// Сколько секунд уже держит бутылку: сначала открывает, потом пьёт
+    pub fn bottle_time(&self) -> Option<f64> {
+        self.now.filter(|g| g.water.is_none()).map(|g| g.t)
     }
 }
 

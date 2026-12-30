@@ -26,7 +26,7 @@ fn golden(file: &str) -> Value {
 fn sections_match() {
     const R: i32 = 7;
     const SIDE: i32 = R * 2 + 3;
-    let g = Generator::new(20, Features::NEW);
+    let g = Generator::new(20, Features { version: 3, ..Features::NEW });
     let world: Vec<Chunk> = (0..SIDE * SIDE).map(|n| g.generate_chunk(n % SIDE - R - 1, n / SIDE - R - 1)).collect();
     let mut mesher = Mesher::default();
     let links: Vec<Links> = (0..(R * 2 + 1).pow(2))

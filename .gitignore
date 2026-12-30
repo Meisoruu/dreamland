@@ -4,3 +4,6 @@
 /golden/data
 /tmp
 /vendor/dxc
+/golden/cow/source.local
+# Сцена Blender хранит пути этого компьютера; её заново делает tools/make-diamond-tools.py
+/art/diamond-tools.blend

@@ -32,6 +32,9 @@ $env:KUBOMIR_DATA_DIR = "$pwd\tmp\data"; cargo run --profile quick -p dreamland
 | Разбор кода | `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --check` |
 | Проверка FPS сразу после запуска | `dreamland --check [--full] [--vulkan\|--dx12]` |
 | Игра без окна по записке: действия и снимки | `dreamland --play записка.txt`, список действий — в начале `crates/app/src/play.rs` |
+| Корова против Blender: 1138 кадров, вершины, лица, картинки | `cargo cow-validate <папка art/Cow>` |
+| Просмотр коровы: клипы, лица, скелет, рядом — GIF автора | `cargo cow-preview <папка art/Cow>` |
+| Сколько стоит стадо коров серверу | `cargo run --profile quick -p dreamland-server --example herd` |
 | Скорость генерации и сборки чанка | `cargo run --release -p dreamland-core --example speed` |
 | Сервер без окна | `cargo run --release -p dreamland-server -- --world <папка мира> --port 25565` |
 | Exe для раздачи | `node tools/release.mjs` → `dist\dreamland-<версия>-portable.exe` |
@@ -49,6 +52,7 @@ $env:KUBOMIR_DATA_DIR = "$pwd\tmp\data"; cargo run --profile quick -p dreamland
 | `crates/audio` | звук и музыка |
 | `crates/render` | картинка: чанки, небо, вода, тени, облака |
 | `crates/app` | окно, журнал, запуск |
+| `crates/check` | сверка коровы с Blender |
 | `golden` | эталоны прежней игры и скрипты, которые их снимают |
 | `reference` | прежняя игра: клиент на JavaScript (по нему в мир заходят с телефона) и лаунчер |
 | `vendor` | пакет с компилятором шейдеров DirectX, исправлен: архив скачивается один раз |

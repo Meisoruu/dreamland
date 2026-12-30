@@ -2,7 +2,7 @@
 
 use bytemuck::Pod;
 use dreamland_art::paper::{Atlas, PAGE, Quad};
-use dreamland_art::shelf::{Batch, Cast, MeshId, Paint, Picture, Shelf, Vertex};
+use dreamland_art::shelf::{Batch, Bone, Cast, Doll, MeshId, Paint, Picture, Puppet, PuppetId, Shelf, Vertex};
 
 use crate::gpu::Gpu;
 use crate::pipes::{Layouts, ThingPipelines};
@@ -71,6 +71,22 @@ pub struct Props {
     actors: Growing,
     /// Откуда в общем списке начинается каждая труппа
     starts: Vec<u32>,
+    puppets: Vec<Skinned>,
+    dolls: Growing,
+    /// То же для зверей со скелетом
+    doll_starts: Vec<u32>,
+    bones: Growing,
+    /// Матрицы всех костей кадра; буфер вырос — привязка новая
+    skeleton: Option<wgpu::BindGroup>,
+    /// Собранные списки: память та же от кадра к кадру
+    lists: (Vec<Doll>, Vec<Bone>),
+}
+
+/// Модель со скелетом на карте: одна на всех зверей этого вида
+struct Skinned {
+    vertices: wgpu::Buffer,
+    index: wgpu::Buffer,
+    parts: Vec<(usize, std::ops::Range<u32>)>,
 }
 
 impl Props {
@@ -85,6 +101,12 @@ impl Props {
             dots: gpu.device.create_sampler(&wgpu::SamplerDescriptor { label: Some("точки"), ..Default::default() }),
             actors: Growing::new(gpu, "предметы", U::VERTEX, 1 << 16),
             starts: Vec::new(),
+            puppets: Vec::new(),
+            dolls: Growing::new(gpu, "звери", U::VERTEX, 1 << 12),
+            doll_starts: Vec::new(),
+            bones: Growing::new(gpu, "кости", U::STORAGE, 1 << 16),
+            skeleton: None,
+            lists: Default::default(),
         }
     }
 
@@ -120,17 +142,70 @@ impl Props {
                 ],
             }));
         }
+        for p in &shelf.puppets[self.puppets.len()..] {
+            self.puppets.push(Skinned::new(gpu, p));
+        }
     }
 
     /// Списки предметов кадра — одной записью
-    pub fn cast<'a>(&mut self, gpu: &Gpu, casts: impl Iterator<Item = &'a Cast>) {
+    pub fn cast<'a>(&mut self, gpu: &Gpu, layouts: &Layouts, casts: impl Iterator<Item = &'a Cast>) {
         let mut all = Vec::new();
         self.starts.clear();
+        self.doll_starts.clear();
+        let (dolls, bones) = &mut self.lists;
+        dolls.clear();
+        bones.clear();
         for c in casts {
             self.starts.push(all.len() as u32);
             all.extend_from_slice(&c.actors);
+            self.doll_starts.push(dolls.len() as u32);
+            let from = bones.len() as u32;
+            dolls.extend(c.dolls.iter().map(|d| Doll { bones: from + d.bones, ..*d }));
+            bones.extend_from_slice(&c.bones);
         }
         self.actors.write(gpu, &all);
+        if dolls.is_empty() {
+            return;
+        }
+        self.dolls.write(gpu, dolls);
+        let size = self.bones.buffer.size();
+        self.bones.write(gpu, bones);
+        if self.skeleton.is_none() || self.bones.buffer.size() != size {
+            self.skeleton = Some(gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("кости"),
+                layout: &layouts.bones,
+                entries: &[wgpu::BindGroupEntry { binding: 0, resource: self.bones.buffer.as_entire_binding() }],
+            }));
+        }
+    }
+
+    /// Звери со скелетом из труппы `n`: по вызову на картинку, сколько бы их ни было. Занимает привязки 1 и 2
+    pub fn dance(
+        &self,
+        pass: &mut wgpu::RenderPass,
+        pipeline: &wgpu::RenderPipeline,
+        (n, cast): (usize, &Cast),
+        stats: &mut Stats,
+    ) {
+        let Some(skeleton) = self.skeleton.as_ref().filter(|_| !cast.dolls.is_empty()) else { return };
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(2, skeleton, &[]);
+        pass.set_vertex_buffer(1, self.dolls.buffer.slice(..));
+        let mut from = self.doll_starts[n];
+        for &(PuppetId(id), count) in &cast.troupes {
+            let to = from + count;
+            if let Some(p) = self.puppets.get(id as usize) {
+                pass.set_vertex_buffer(0, p.vertices.slice(..));
+                pass.set_index_buffer(p.index.slice(..), wgpu::IndexFormat::Uint16);
+                for (picture, range) in &p.parts {
+                    pass.set_bind_group(1, &self.pictures[*picture], &[]);
+                    pass.draw_indexed(range.clone(), 0, from..to);
+                    stats.calls += 1;
+                    stats.triangles += range.len() as u32 / 3 * count;
+                }
+            }
+            from = to;
+        }
     }
 
     /// Нарисовать из труппы `n` тех, кого выбрали. Группа 0 — вид — уже стоит
@@ -162,6 +237,26 @@ impl Props {
             pass.draw_indexed(m.index..m.index + m.count, m.vertex, from..from + b.count);
             stats.calls += 1;
             stats.triangles += m.count / 3 * b.count;
+        }
+    }
+}
+
+impl Skinned {
+    fn new(gpu: &Gpu, p: &Puppet) -> Self {
+        let fill = |label, usage, bytes: &[u8]| {
+            let size = (bytes.len() as u64).next_multiple_of(4).max(4);
+            let usage = usage | wgpu::BufferUsages::COPY_DST;
+            let desc = wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false };
+            let buffer = gpu.device.create_buffer(&desc);
+            let mut whole = bytes.to_vec(); // запись идёт четвёрками байт
+            whole.resize(size as usize, 0);
+            gpu.queue.write_buffer(&buffer, 0, &whole);
+            buffer
+        };
+        Self {
+            vertices: fill("модель со скелетом", wgpu::BufferUsages::VERTEX, bytemuck::cast_slice(&p.vertices)),
+            index: fill("углы модели со скелетом", wgpu::BufferUsages::INDEX, bytemuck::cast_slice(&p.index)),
+            parts: p.parts.iter().map(|&(picture, from, count)| (picture.0 as usize, from..from + count)).collect(),
         }
     }
 }

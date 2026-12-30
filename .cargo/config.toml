@@ -1,3 +1,9 @@
+[alias]
+# Корова игры против Blender: все 1138 кадров; папка art/Cow — последним словом или в COW_SOURCE
+cow-validate = "run --profile quick -p dreamland-check --bin cow_validate --"
+# Просмотрщик коровы: клипы, лица, скелет, рядом — GIF автора
+cow-preview = "run --profile quick -p dreamland -- --cow"
+
 [target.x86_64-pc-windows-msvc]
 # Сборщик из набора Rust: с вшитым DXC обычный собирает exe больше минуты, этот — за несколько секунд
 linker = "rust-lld"

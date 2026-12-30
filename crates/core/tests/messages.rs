@@ -26,7 +26,12 @@ fn messages_match() {
     let mut wrong = Vec::new();
     for (text, row) in rows(&info["messages"]) {
         let mine = parse_json(text).and_then(|m| FromServer::parse(&m)).map_or(Value::Null, |m| written(&m));
-        if !alike(&mine, &row[1]) {
+        let mut was = row[1].clone();
+        // Пещеры с алмазами прежняя игра не знала и считала их первыми
+        if text.contains("\"caves\":4,") && was["caves"] == 1 {
+            was["caves"] = json!(4);
+        }
+        if !alike(&mine, &was) {
             wrong.push(format!("{text}\n  сейчас {mine}\n  было   {}", row[1]));
         }
         // Своё сообщение читается без потерь

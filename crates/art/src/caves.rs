@@ -5,7 +5,7 @@ use dreamland_core::math::{cos, hypot, round, sin};
 use crate::kit::{Paint, Rand, rgb};
 
 /// Плитка, цвет и порода вокруг руды
-const PALETTE: [(&str, u32, Option<u32>); 24] = [
+const PALETTE: [(&str, u32, Option<u32>); 25] = [
     ("limestone", 0xbdb59e, None),
     ("granite", 0x966e61, None),
     ("slate", 0x414956, None),
@@ -30,6 +30,7 @@ const PALETTE: [(&str, u32, Option<u32>); 24] = [
     ("lava_falling", 0xff7212, None),
     ("obsidian", 0x302238, None),
     ("cobblestone", 0x77797c, None),
+    ("diamond_ore", 0x58e0e4, Some(0x4a5262)),
 ];
 
 /// Булыжник: округлые камни разного тона, между ними тёмные щели; сверху-слева светлее. Края плитки сходятся
@@ -85,6 +86,8 @@ pub fn brush(name: &str, rand: &Rand) -> Option<Paint> {
                 c = host;
             } else if name == "copper_ore" && rand.next() < 0.55 {
                 c = 0xdf8353;
+            } else if name == "diamond_ore" && rand.next() < 0.3 {
+                c = 0xdffffb; // грань поймала свет
             }
         }
         if name.starts_with("lava") {

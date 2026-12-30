@@ -40,8 +40,10 @@ fn crc32(data: &[u8]) -> u32 {
 fn list_matches() {
     let want = json("tables.json");
     let theirs = want["items"]["ITEMS"].as_object().unwrap();
-    assert_eq!(items::all().iter().map(|i| &i.id).collect::<Vec<_>>(), theirs.keys().collect::<Vec<_>>());
-    for (mine, theirs) in items::all().iter().zip(theirs.values()) {
+    // Новое, чего в прежней игре нет: алмазы
+    let ours = |i: &&items::Info| !i.id.starts_with("diamond");
+    assert_eq!(items::all().iter().filter(ours).map(|i| &i.id).collect::<Vec<_>>(), theirs.keys().collect::<Vec<_>>());
+    for (mine, theirs) in items::all().iter().filter(ours).zip(theirs.values()) {
         let mut o = json!({ "id": mine.id, "title": mine.title, "max": mine.max });
         if let Some(b) = mine.block {
             o["block"] = json!(b);
@@ -92,8 +94,9 @@ fn recipes_match() {
     let how: Vec<Value> = HOW_TO.iter().map(|h| json!({ "icon": h.0, "text": h.1 })).collect();
     assert!(same(&json!(how), &want["items"]["HOW_TO"]), "{} {}", json!(how), want["items"]["HOW_TO"]);
     let theirs = list(&want["stations"]["STATION_RECIPES"]);
-    assert_eq!(STATION_RECIPES.len(), theirs.len());
-    for (r, t) in STATION_RECIPES.iter().zip(theirs) {
+    let known: Vec<_> = STATION_RECIPES.iter().filter(|r| !r.id.starts_with("diamond")).collect();
+    assert_eq!(known.len(), theirs.len());
+    for (r, t) in known.into_iter().zip(theirs) {
         let o = json!({ "id": r.id, "station": r.station.name(), "title": r.title,
             "out": { "id": r.out.0, "n": r.out.1 }, "needs": r.needs });
         assert!(same(&o, t), "{o}, а было {t}");
@@ -153,7 +156,7 @@ fn digging_matches() {
         }
         assert_eq!(json!(Item::of_block(id).map(Item::name)), want["ofBlock"][id as usize], "{}", items::name_of(id));
     }
-    for (i, row) in Item::list().zip(list(&want["byItem"])) {
+    for (i, row) in Item::list().filter(|i| !i.name().starts_with("diamond")).zip(list(&want["byItem"])) {
         let drink = i.info().dirty.map(|d| if d { "dirty" } else { "clean" });
         let block = i.block().map_or(-1, i32::from);
         let mine = json!([i.name(), i.max(), attack_damage(Some(i)), i.fuel(), block, drink]);
@@ -303,6 +306,9 @@ fn use_button_matches() {
             Target { x: i("x"), y: i("y"), z: i("z"), block: i("block") as Id }
         })
     };
+    // В прежней игре бутылка открыта сразу
+    let mut rules = SURVIVAL.clone();
+    rules.drink.open_time = 0.0;
     let (mut u, mut seq) = (UseControl::default(), 0);
     for (k, row) in list(&want["use"]).iter().enumerate() {
         let c = &row[2];
@@ -320,8 +326,8 @@ fn use_button_matches() {
             "repeat" => {
                 u.press(&aim, true, &mut seq, &mut on);
             }
-            "hold" => u.hold(num(&row[1]), Some(&aim), &SURVIVAL, &mut seq, &mut on),
-            "release" => u.hold(num(&row[1]), None, &SURVIVAL, &mut seq, &mut on),
+            "hold" => u.hold(num(&row[1]), Some(&aim), &rules, &mut seq, &mut on),
+            "release" => u.hold(num(&row[1]), None, &rules, &mut seq, &mut on),
             "ack" => u.ack(row[3].as_u64().unwrap() as u32),
             _ => u.reset(&mut on),
         }
@@ -353,4 +359,39 @@ fn use_button_matches() {
         sync.set(hp, row[5] == 1);
         assert_eq!(json!(sync.tick(dt)), row[6], "лечение {k}");
     }
+}
+
+/// Алмазные инструменты: втрое прочнее каменных, быстрее железных. Руду, как и любую другую, берёт всякая кирка
+#[test]
+fn diamond_tools_are_the_best() {
+    use dreamland_core::blocks::DIAMOND_ORE;
+    let tool = |name: &str| Item::of(name).info().tool.unwrap();
+    for kind in ["pickaxe", "axe", "shovel", "hoe", "sword"] {
+        let [stone, iron, gem] = ["stone", "iron", "diamond"].map(|m| format!("{m}_{kind}"));
+        assert_eq!(tool(&gem).uses, tool(&stone).uses * 3, "{kind}");
+        assert!(attack_damage(Some(Item::of(&gem))) > attack_damage(Some(Item::of(&iron))) || kind == "hoe", "{kind}");
+        assert!(kind == "sword" || tool(&gem).speed > tool(&iron).speed, "{kind}");
+    }
+    let mut r = Mulberry32::new(1);
+    let mut out =
+        |tool: &str| drops(DIAMOND_ORE, Some(Item::of(tool)), &mut r).iter().map(|s| (s.item.name(), s.n)).collect::<Vec<_>>();
+    assert_eq!(out("stone_pickaxe"), [("diamond", 1)]);
+}
+
+/// Бутылку открывают полсекунды, потом пьют столько же, сколько в прежней игре
+#[test]
+fn bottle_opens_before_drinking() {
+    let aim = Aim { held: Some(Item::of("bottle_clean")), slot: 0, target: None, water: None };
+    let (mut u, mut seq, mut t, mut gulps) = (UseControl::default(), 0, 0.0f64, Vec::new());
+    loop {
+        let mut on = Vec::new();
+        u.hold(0.01, Some(&aim), &SURVIVAL, &mut seq, &mut on);
+        if on.iter().any(|e| matches!(e, Effect::Drank)) {
+            break;
+        }
+        t += 0.01;
+        gulps.extend(on.iter().filter(|e| matches!(e, Effect::Gulp)).map(|_| t));
+    }
+    assert!((t - 1.7).abs() < 0.03, "{t}");
+    assert!(gulps.len() == 3 && gulps[0] > 0.69, "{gulps:?}");
 }

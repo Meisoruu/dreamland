@@ -311,6 +311,8 @@ pub struct Session {
     /// Надпись над панелью и когда появилась
     pub notice: Option<(String, f64)>,
     pub holding: Option<Hold>,
+    /// Вода, к которой тянется бутылка
+    dip: Option<Target>,
     pub hand_light: HandLight,
     /// Светящиеся предметы: свой и у ближайших игроков
     pub glows: Vec<Glow>,
@@ -440,6 +442,7 @@ impl Session {
             nod: 0.0,
             notice: None,
             holding: None,
+            dip: None,
             hand_light: HandLight::default(),
             glows: Vec::new(),
             steps: Steps::default(),
@@ -503,7 +506,11 @@ impl Session {
 
     /// Рисовать ли руку поверх кадра
     pub fn hand_shown(&self) -> bool {
-        self.stage == Stage::Playing && !self.camera.third() && !self.dead() && !self.resting() && self.holding.is_none()
+        self.stage == Stage::Playing
+            && !self.camera.third()
+            && !self.dead()
+            && !self.resting()
+            && !matches!(self.holding, Some(Hold::Swing(..)))
     }
 
     pub fn rtt(&self) -> u32 {
@@ -618,6 +625,11 @@ impl Session {
 
         let shown = self.held().filter(|_| !self.dead() && !self.resting());
         self.hand.update(dt, shown, self.selected, self.camera.third());
+        let v = self.player.vel;
+        self.hand.table.slosh.update(dt, self.player.yaw, self.player.pitch, DVec3::new(v.x, v.y, v.z));
+        let meal = self.season.meal().map(|m| m.1);
+        self.hand.table.update(dt, shown, self.selected, self.using.bottle_time(), meal);
+        self.dip();
         for n in std::mem::take(&mut self.hand.noises) {
             self.cues.push(match n {
                 Noise::Toss => Cue::Sound("toss", 0.65, 0.0),
@@ -1017,6 +1029,7 @@ impl Session {
         f.to_crouch = p.crouch && !p.fly;
         f.climbs = p.climb.map(|c| c.top - p.pos.y);
         f.drinks = matches!(self.holding, Some(Hold::Drink(_) | Hold::Snack(_)));
+        f.dips = self.hand.table.filling();
         f.worn = self.inv.worn();
         if !visible {
             f.face(); // модель появляется лицом туда же, куда взгляд

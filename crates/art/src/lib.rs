@@ -6,6 +6,7 @@ mod drawings;
 mod farm;
 mod flowers;
 pub mod gear;
+pub mod gif;
 pub mod icons;
 mod kit;
 mod land;

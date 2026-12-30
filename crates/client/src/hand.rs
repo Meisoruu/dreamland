@@ -1,13 +1,15 @@
 //! Рука и предмет в ней из глаз игрока: доставание, взмахи, удары, копание, подбрасывание топора, ладони на уступе.
 //! Здесь только движение; у руки своя камера: угол обзора 50°, отсечение 0,01…4, без наклона.
 //!
-//! Деревянные и железные инструменты берут позы и длительности каменных.
+//! Деревянные, железные и алмазные инструменты берут позы и длительности каменных.
 
 use std::f64::consts::PI;
 
 use dreamland_core::items::Item;
 use dreamland_core::math::{Mulberry32, smoothstep as smooth};
 use glam::{DAffine3, DQuat, DVec3, EulerRot};
+
+use crate::flask::{Bottle, Fist, Table, is_flask};
 
 /// Угол обзора камеры руки
 pub const FOV: f64 = 50.0;
@@ -36,17 +38,17 @@ const HOLD_OUT: f64 = 0.13;
 /// Каменный близнец инструмента; остальные предметы — как есть
 pub fn like_stone(name: &str) -> &str {
     match name {
-        "wood_axe" | "iron_axe" => "stone_axe",
-        "wood_pickaxe" | "iron_pickaxe" => "stone_pickaxe",
-        "wood_shovel" | "iron_shovel" => "stone_shovel",
-        "wood_hoe" | "iron_hoe" => "stone_hoe",
-        "iron_sword" => "stone_sword",
+        "wood_axe" | "iron_axe" | "diamond_axe" => "stone_axe",
+        "wood_pickaxe" | "iron_pickaxe" | "diamond_pickaxe" => "stone_pickaxe",
+        "wood_shovel" | "iron_shovel" | "diamond_shovel" => "stone_shovel",
+        "wood_hoe" | "iron_hoe" | "diamond_hoe" => "stone_hoe",
+        "iron_sword" | "diamond_sword" => "stone_sword",
         _ => name,
     }
 }
 
 pub fn is_blade(name: &str) -> bool {
-    matches!(name, "iron_sword" | "blunt_stone_sword" | "stone_sword" | "fang_knife" | "dusk_blade")
+    matches!(name, "iron_sword" | "diamond_sword" | "blunt_stone_sword" | "stone_sword" | "fang_knife" | "dusk_blade")
 }
 
 /// У предмета своя модель, а не плитка или блок
@@ -209,6 +211,10 @@ pub struct Shot {
     pub at: Option<DAffine3>,
     pub right: DAffine3,
     pub left: Option<DAffine3>,
+    /// Бутылка вместо предмета
+    pub bottle: Option<Bottle>,
+    /// Сколько раз откусили от еды в руке
+    pub bites: usize,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -412,6 +418,14 @@ pub struct Hand {
     hold: f64,
     random: Mulberry32,
     pub noises: Vec<Noise>,
+    /// Бутылка и еда
+    pub table: Table,
+}
+
+/// Рука на пути из `a` в `b`
+fn between(a: DAffine3, b: DAffine3, k: f64) -> DAffine3 {
+    let ((sa, qa, ta), (sb, qb, tb)) = (a.to_scale_rotation_translation(), b.to_scale_rotation_translation());
+    DAffine3::from_scale_rotation_translation(sa.lerp(sb, k), qa.slerp(qb, k), ta.lerp(tb, k))
 }
 
 impl Hand {
@@ -437,6 +451,7 @@ impl Hand {
             hold: 0.0,
             random: Mulberry32::new(seed),
             noises: Vec::new(),
+            table: Table::default(),
         }
     }
 
@@ -674,7 +689,23 @@ impl Hand {
         }
         let grip = DAffine3::from_scale_rotation_translation(DVec3::splat(p.size), DQuat::from_rotation_z(p.roll), p.grip);
         let at = DAffine3::from_scale_rotation_translation(DVec3::splat(p.scale), p.turn, p.shift);
-        Shot { item, at: item.map(|_| grip * at), right: grip * p.right.matrix(), left: p.left.map(|arm| grip * arm.matrix()) }
+        let mut shot = Shot {
+            item,
+            at: item.map(|_| grip * at),
+            right: grip * p.right.matrix(),
+            left: p.left.map(|arm| grip * arm.matrix()),
+            bottle: None,
+            bites: 0,
+        };
+        if simple && self.table.item().is_some_and(|i| Some(i) == item || (is_flask(i) && item.is_some_and(is_flask))) {
+            let pose = self.table.pose(p.grip);
+            let arm = |f: Fist| Arm::stretched(f.at, f.to).matrix();
+            shot.right.translation -= DVec3::Y * pose.sunk;
+            shot.right = between(shot.right, arm(pose.right.0), pose.right.1);
+            shot.left = pose.left.map(arm);
+            (shot.at, shot.bottle, shot.bites) = (Some(pose.food), pose.bottle, self.table.bites());
+        }
+        shot
     }
 
     /// Ладони на краю уступа: приходят снизу и уходят вниз
@@ -685,6 +716,6 @@ impl Hand {
             let shoulder = DVec3::new(if i == 1 { 0.46 } else { -0.46 }, palm.y - 0.62, 0.12);
             Arm::stretched(palm, (shoulder - palm).normalize()).matrix()
         };
-        Shot { item, at: None, right: arm(1), left: Some(arm(0)) }
+        Shot { item, at: None, right: arm(1), left: Some(arm(0)), bottle: None, bites: 0 }
     }
 }

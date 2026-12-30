@@ -398,7 +398,7 @@ fn welcome(m: &Value) -> Option<Welcome> {
         local: flag(&m["local"]),
         land: if m["land"] == 2 { 2 } else { 1 },
         trees: flag(&m["trees"]),
-        caves: small(&m["caves"], 2, 3).unwrap_or(1) as u8,
+        caves: small(&m["caves"], 2, 4).unwrap_or(1) as u8,
         flora: flag(&m["flora"]),
         difficulty: m["difficulty"].as_str().and_then(Difficulty::find).unwrap_or_default(),
         creative: m["mode"] == "creative",

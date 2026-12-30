@@ -26,7 +26,8 @@ const PLAN_CACHE: usize = 512;
 pub struct Features {
     /// Растения и дикие грядки
     pub flora: bool,
-    /// 1 — без настоящих пещер, 2 — с ними, 3 и дальше — глубокие, всё поднято на 60
+    /// 1 — без настоящих пещер, 2 — с ними, 3 и дальше — глубокие, всё поднято на 60,
+    /// 4 — с алмазами, а магматическая порода только у лавы
     pub version: u8,
     /// Деревья с ветвями
     pub trees: bool,
@@ -35,7 +36,7 @@ pub struct Features {
 }
 
 impl Features {
-    pub const NEW: Self = Self { flora: true, version: 3, trees: true, land: 2 };
+    pub const NEW: Self = Self { flora: true, version: 4, trees: true, land: 2 };
 }
 
 /// Шумы мира. Порядок создания менять нельзя: на нём держатся все миры

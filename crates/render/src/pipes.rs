@@ -1,7 +1,7 @@
 //! Шейдеры, раскладки и конвейеры. Все собираются сразу и заранее: посреди игры новых не бывает.
 
 use dreamland_art::paper::Quad;
-use dreamland_art::shelf::{Actor, LinePoint, Paint, Vertex};
+use dreamland_art::shelf::{Actor, Doll, Jointed, LinePoint, Paint, Vertex};
 use dreamland_core::blocks::tile;
 use dreamland_core::mesh::FACES;
 use dreamland_core::mesh::pack::PAGE;
@@ -22,7 +22,7 @@ fn chunk_shader() -> String {
     };
     let head = format!(
         "const PAGE = {PAGE}u;\nconst TILE_PX = {}.0;\nconst TILE_FLAME = {}u;\nconst TILE_EMBER = {}u;\nconst TILE_LAVA = {}u;\nconst TILE_LAVA_THIN = {}u;\n\
-         const TILE_COAL_ORE = {}u;\nconst TILE_COPPER_ORE = {}u;\nconst TILE_ABYSS_ORE = {}u;\n",
+         const TILE_COAL_ORE = {}u;\nconst TILE_COPPER_ORE = {}u;\nconst TILE_ABYSS_ORE = {}u;\nconst TILE_DIAMOND_ORE = {}u;\n",
         dreamland_art::TILE_PX,
         tile::FLAME,
         tile::EMBER,
@@ -30,7 +30,8 @@ fn chunk_shader() -> String {
         tile::LAVA_THIN,
         tile::COAL_ORE,
         tile::COPPER_ORE,
-        tile::ABYSS_ORE
+        tile::ABYSS_ORE,
+        tile::DIAMOND_ORE
     );
     head + &include_str!("shaders/chunk.wgsl")
         .replace("{X}", &bits(&|s, k| FACES[s].corners[k].at[0]))
@@ -40,8 +41,8 @@ fn chunk_shader() -> String {
         .replace("{V}", &bits(&|s, k| FACES[s].corners[k].uv[1]))
 }
 
-/// Готовые тексты: чанки, небо, предметы, облака, итоговый проход, свечение, интерфейс
-fn shaders() -> [(&'static str, String); 7] {
+/// Готовые тексты: чанки, небо, предметы, облака, итоговый проход, свечение, интерфейс, звери
+fn shaders() -> [(&'static str, String); 8] {
     let common = include_str!("shaders/common.wgsl");
     [
         ("чанки", format!("{common}{}", chunk_shader())),
@@ -55,6 +56,7 @@ fn shaders() -> [(&'static str, String); 7] {
         ("итоговый проход", format!("{common}{}", include_str!("shaders/post.wgsl"))),
         ("свечение", include_str!("shaders/glow.wgsl").into()),
         ("интерфейс", include_str!("shaders/paper.wgsl").into()),
+        ("звери со скелетом", format!("{common}{}", include_str!("shaders/puppet.wgsl"))),
     ]
 }
 
@@ -64,6 +66,8 @@ pub struct Layouts {
     /// Карта теней и отражение
     pub extra: wgpu::BindGroupLayout,
     pub picture: wgpu::BindGroupLayout,
+    /// Матрицы костей
+    pub bones: wgpu::BindGroupLayout,
     pub clouds: wgpu::BindGroupLayout,
     pub post: wgpu::BindGroupLayout,
     pub glow: wgpu::BindGroupLayout,
@@ -112,6 +116,7 @@ impl Layouts {
             frame: make("кадр", &[uniform(0, size_of::<FrameData>())]),
             chunks: make("чанки", &[list(0), list(1), list(2), texture(3, array, false)]),
             picture: make("картинка", &[texture(0, flat, false), sampler(1, wgpu::SamplerBindingType::NonFiltering)]),
+            bones: make("кости", &[list(0)]),
             extra: make("тень и отражение", &[depth(0), texture(1, flat, true), sampler(2, smooth)]),
             clouds: make("облака", &[uniform(0, size_of::<CloudData>()), list(1), list(2)]),
             post: make(
@@ -159,6 +164,8 @@ pub struct Pipelines {
     pub clouds: wgpu::RenderPipeline,
     pub things: ThingPipelines,
     pub close: ThingPipelines,
+    /// Звери со скелетом: в мире и крупным планом
+    pub puppets: [wgpu::RenderPipeline; 2],
     pub lines: wgpu::RenderPipeline,
     pub post: wgpu::RenderPipeline,
     /// Свечение: выделить яркое, размыть; размытие всего кадра
@@ -180,6 +187,9 @@ const VERTEX: [wgpu::VertexAttribute; 4] =
     wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x3];
 const ACTOR: [wgpu::VertexAttribute; 6] =
     wgpu::vertex_attr_array![4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4, 9 => Float32x4];
+const JOINTED: [wgpu::VertexAttribute; 5] =
+    wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Uint8x4, 4 => Float32x4];
+const DOLL: [wgpu::VertexAttribute; 3] = wgpu::vertex_attr_array![5 => Float32x4, 6 => Float32, 7 => Uint32];
 const STAR: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![0 => Float32x4];
 const LINE: [wgpu::VertexAttribute; 2] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x4];
 const QUAD: [wgpu::VertexAttribute; 9] = wgpu::vertex_attr_array![
@@ -256,7 +266,7 @@ impl Pipelines {
         use wgpu::CompareFunction::{Always, Greater, GreaterEqual};
         use wgpu::PrimitiveTopology::{LineList, TriangleList, TriangleStrip};
         use wgpu::VertexStepMode::{Instance, Vertex as PerVertex};
-        let [chunk, sky, thing, cloud, post, glow, paper] = shaders().map(|(label, code)| {
+        let [chunk, sky, thing, cloud, post, glow, paper, puppet] = shaders().map(|(label, code)| {
             gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some(label),
                 source: wgpu::ShaderSource::Wgsl(code.into()),
@@ -275,11 +285,14 @@ impl Pipelines {
         let glow_layout = layout("свечение", &[&layouts.glow]);
         let sky_layout = layout("небо", &[&layouts.frame]);
         let thing_layout = layout("предметы", &[&layouts.frame, &layouts.picture]);
+        let puppet_layout = layout("звери со скелетом", &[&layouts.frame, &layouts.picture, &layouts.bones]);
         let post_layout = layout("итоговый проход", &[&layouts.frame, &layouts.post]);
         let paper_layout = layout("интерфейс", &[&layouts.paper]);
 
         let thing_streams =
             [Some(stream(size_of::<Vertex>(), PerVertex, &VERTEX)), Some(stream(size_of::<Actor>(), Instance, &ACTOR))];
+        let puppet_streams =
+            [Some(stream(size_of::<Jointed>(), PerVertex, &JOINTED)), Some(stream(size_of::<Doll>(), Instance, &DOLL))];
         let star_streams = [Some(stream(16, Instance, &STAR))];
         let line_streams = [Some(stream(size_of::<LinePoint>(), PerVertex, &LINE))];
         let quad_streams = [Some(stream(size_of::<Quad>(), Instance, &QUAD))];
@@ -419,6 +432,17 @@ impl Pipelines {
             sheet("интерфейс", wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
         ];
         plans.extend([false, true].into_iter().flat_map(|close| PAINTS.map(|p| things(p, close))));
+        // Материал из Blender виден с обеих сторон
+        plans.extend([("puppet_fragment", HDR), ("puppet_close", screen)].map(|(fragment, format)| Plan {
+            label: "звери со скелетом",
+            layout: &puppet_layout,
+            module: &puppet,
+            entries: ("puppet_vertex", Some(fragment)),
+            streams: &puppet_streams,
+            depth: Some((Greater, true)),
+            format: Some(format),
+            ..base
+        }));
         let made: Vec<_> = std::thread::scope(|s| {
             let work: Vec<_> = plans.iter().map(|p| s.spawn(|| p.make(gpu))).collect();
             work.into_iter().map(|w| w.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
@@ -446,6 +470,7 @@ impl Pipelines {
             paper: next(),
             things: ThingPipelines(std::array::from_fn(|_| next())),
             close: ThingPipelines(std::array::from_fn(|_| next())),
+            puppets: std::array::from_fn(|_| next()),
         }
     }
 }

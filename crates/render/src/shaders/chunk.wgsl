@@ -318,7 +318,7 @@ fn merged(v: Block) -> vec3<f32> {
         let low = mix(chance(cell, tile), chance(cell + vec2(1, 0), tile), bend.x);
         let high = mix(chance(cell + vec2(0, 1), tile), chance(cell + vec2(1, 1), tile), bend.x);
         let grain = COARSE * chance(small >> vec2(1u), tile + 1024u) + FINE * chance(small, tile + 2048u);
-        let ore = tile == TILE_COAL_ORE || (tile >= TILE_COPPER_ORE && tile <= TILE_ABYSS_ORE);
+        let ore = tile == TILE_COAL_ORE || (tile >= TILE_COPPER_ORE && tile <= TILE_ABYSS_ORE) || tile == TILE_DIAMOND_ORE;
         height[i] = total[i] * (1.0 + BEND * mix(low, high, bend.y) + grain) * select(1.0, VEIN, ore);
     }
     let top = max(max(height.x, height.y), max(height.z, height.w));

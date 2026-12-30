@@ -3,12 +3,36 @@
 use std::f64::consts::TAU;
 
 use dreamland_core::math::{Mulberry32, round};
+use dreamland_core::mobs::cow::COW;
 use dreamland_core::mobs::sheep::faces::{self, Face};
 use dreamland_core::mobs::sheep::rig::{ATLAS, FACE, PARTS, Paint, Shape, box_faces, palette};
 
 use crate::kit::clamp255;
 use crate::models::{read_png, tool};
-use crate::shelf::{Mesh, Picture};
+use crate::shelf::{Jointed, Mesh, Picture, Puppet, PuppetId, Shelf};
+
+/// Корова из Blender — как в файле: ни одна вершина, развёртка и точка картинки не меняется. Куски с одной картинкой
+/// идут подряд и рисуются вместе
+pub fn cow(shelf: &mut Shelf) -> PuppetId {
+    let mut out = Puppet { joints: COW.joints.len() as u32, ..Puppet::default() };
+    for (n, material) in COW.materials.iter().enumerate() {
+        let from = out.index.len() as u32;
+        for part in COW.parts.iter().filter(|p| p.material == n) {
+            let first = out.vertices.len() as u16;
+            out.index.extend(part.index.iter().map(|i| first + i));
+            out.vertices.extend(part.vertices.iter().map(|v| Jointed {
+                at: v.at,
+                normal: v.normal,
+                uv: v.uv,
+                joints: v.joints,
+                weights: v.weights,
+            }));
+        }
+        let picture = read_png(material.png).unwrap_or_else(|| panic!("{}: картинка не читается", material.name));
+        out.parts.push((shelf.picture(picture), from, out.index.len() as u32 - from));
+    }
+    shelf.puppet(out)
+}
 
 /// Случайные числа рисунков овцы
 struct Dice(u32);
@@ -434,4 +458,22 @@ pub fn floor() -> Mesh {
     let uv = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]];
     m.quad([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 1.0]], uv, [1.0; 3]);
     m
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cow;
+    use crate::shelf::Shelf;
+
+    /// Корова доезжает до видеокарты целиком: 900 треугольников, две картинки 256 × 256
+    #[test]
+    fn whole_cow_goes_to_the_shelf() {
+        let mut shelf = Shelf::default();
+        let id = cow(&mut shelf);
+        let p = &shelf.puppets[id.0 as usize];
+        assert_eq!((p.index.len() / 3, p.joints, p.parts.len()), (900, 47, 2));
+        assert_eq!(p.parts.iter().map(|&(_, _, n)| n as usize).sum::<usize>(), p.index.len());
+        assert!(p.index.iter().all(|&i| usize::from(i) < p.vertices.len()));
+        assert!(shelf.pictures.iter().all(|p| (p.width, p.height) == (256, 256)));
+    }
 }

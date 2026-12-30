@@ -276,6 +276,8 @@ fn flat(item: Item) -> Sheet {
             }
         }
         s.rect(2, 9, 10, 1, [0x30, 0x19, 0x23, 0x55]);
+    } else if id == "diamond" {
+        s.rows(d::DIAMOND.0, d::DIAMOND.1, 0);
     } else if id == "coal" {
         s.rows(d::COAL.0, d::COAL.1, 0);
     } else if let Some(good) = info.good.map(|g| g.color).or_else(|| color_of(id)) {
@@ -286,6 +288,7 @@ fn flat(item: Item) -> Sheet {
         s.rows(d::STICK, HANDLE, 0);
         if let Some(t) = info.tool {
             let [edge, dark, mid, light, glint] = match t.tier.name() {
+                "diamond" => [0x1f_5a68, 0x2f_b2c6, 0x68_e3e5, 0xa5_f7f2, 0xff_ffff],
                 "iron" => [0x39_4854, 0x73_889a, 0xb5_cfdb, 0xe1_f5ff, 0xff_ffff],
                 "wood" => [0x49_351f, 0x76_542f, 0xa7_7a42, 0xd0_a45f, 0xea_d091],
                 _ => [0x41_474a, 0x68_6f70, 0x92_999a, 0xc1_c5bd, 0xe1_dfcf],
@@ -492,6 +495,43 @@ pub fn icon(item: Item, side: usize) -> Picture {
         return shot(&extruded(&sheet.picture(FLAT)), side);
     }
     sheet.picture(side)
+}
+
+/// Еда в руке, от которой откусили `bites` раз: объёмная, высотой в один блок
+pub fn morsel(item: Item, bites: usize) -> Tool {
+    /// Середина и радиус укуса в долях самой еды: сверху и сбоку, где рот
+    const HOLES: [[f32; 3]; 4] = [[0.18, 0.08, 0.34], [0.62, 0.0, 0.36], [0.22, 0.5, 0.34], [0.72, 0.42, 0.36]];
+    let mut p = flat_icon(item);
+    let w = p.width as usize;
+    let full: Vec<usize> = (0..p.pixels.len() / 4).filter(|i| p.pixels[i * 4 + 3] > 127).collect();
+    let span = |list: &mut dyn Iterator<Item = usize>| list.fold((usize::MAX, 0), |(a, b), v| (a.min(v), b.max(v + 1)));
+    let ((x0, x1), (y0, y1)) = (span(&mut full.iter().map(|i| i % w)), span(&mut full.iter().map(|i| i / w)));
+    for &i in &full {
+        let at = |v: usize, lo: usize, hi: usize| (v as f32 + 0.5 - lo as f32) / (hi - lo) as f32;
+        let (x, y) = (at(i % w, x0, x1), at(i / w, y0, y1));
+        let far = |h: &[f32; 3]| (x - h[0]).hypot(y - h[1]) - h[2];
+        let edge = HOLES[..bites.min(4)].iter().map(far).fold(f32::MAX, f32::min);
+        let px = &mut p.pixels[i * 4..i * 4 + 4];
+        if edge < 0.0 {
+            px[3] = 0;
+        } else if edge < 0.09 {
+            // Свежий край светлее
+            px[..3].iter_mut().zip([255u16, 246, 214]).for_each(|(c, to)| *c = ((u16::from(*c) + to) / 2) as u8);
+        }
+    }
+    let mut t = extruded(&p);
+    t.at.iter_mut().flatten().for_each(|v| *v /= w as f32);
+    t.normal =
+        t.at.chunks(4)
+            .flat_map(|q| {
+                let d = |a: usize, b: usize| -> [f32; 3] { std::array::from_fn(|k| q[b][k] - q[a][k]) };
+                let (u, v) = (d(0, 1), d(0, 2));
+                let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+                let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-9);
+                [n.map(|c| c / len); 4]
+            })
+            .collect();
+    t
 }
 
 /// Плоская картинка → объёмная: каждая непустая точка — кубик, без граней между соседями

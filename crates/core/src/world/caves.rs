@@ -31,6 +31,14 @@ const DEEP_VEINS: [Vein; 5] = [
     (b::GOLD_ORE, 4, 38, 9, 0.21, 6),
     (b::ABYSS_ORE, 2, 17, 8, 0.09, 4),
 ];
+/// Миры с четвёртой версии пещер: алмазы — у самого дна, реже золота
+const RICH_VEINS: [Vein; 6] = {
+    let [a, b, c, d, e] = DEEP_VEINS;
+    [a, b, c, d, e, (b::DIAMOND_ORE, 2, 17, 8, 0.08, 5)]
+};
+/// Алмазы, которые сервер добавляет в прежние миры: те же, что в новых; в мирах без глубины дно тоньше
+const LATE: Vein = RICH_VEINS[5];
+const LATE_SHALLOW: Vein = (b::DIAMOND_ORE, 2, 9, 8, 0.16, 5);
 const CELL: i32 = 96;
 pub const CAVE_BIOMES: [&str; 6] = ["Мшистые", "Глинистые", "Каменные", "Известняковые", "Вулканические", "Глубинные"];
 const MOSSY: u8 = 0;
@@ -302,6 +310,7 @@ impl Caves {
         let Field { a, b: rib, ref bands, ruin, lake, dry_from, opening, shaft, .. } = self.field(g, xi, zi, h);
         let (x, z) = (f64::from(xi), f64::from(zi));
         let deep_world = g.offset != 0;
+        let rich = g.features.version >= 4; // магматическую породу разложит lava_rim
         let rand = hash2(xi, zi, g.seed ^ 791);
         let bottom = if rand < 0.32 { 2 } else { 1 };
         let pillar = n.mount.at(x / 13.0 + 7.0, z / 13.0);
@@ -391,7 +400,7 @@ impl Caves {
                 } else {
                     b::AIR
                 };
-                if yi == bottom + 1 && hot && rand < 0.04 {
+                if yi == bottom + 1 && hot && rand < 0.04 && !rich {
                     data[i] = b::MAGMA;
                 }
             } else if depth < 4 && opening {
@@ -422,7 +431,7 @@ impl Caves {
                 if id == CLAYEY && rand < 0.65 {
                     data[floor] = b::CLAY;
                 }
-                if id == VOLCANIC && rand < 0.18 {
+                if id == VOLCANIC && rand < 0.18 && !rich {
                     data[floor] = b::MAGMA;
                 }
             }
@@ -454,41 +463,107 @@ impl Caves {
         }
     }
 
-    /// Рудные жилы: каждая начинается в своей клетке и блуждает, поэтому заходит и в соседние чанки
-    pub fn ores(&self, g: &Generator, data: &mut Blocks, x0: i32, z0: i32) {
-        for (id, min, max, s, chance, length) in if g.offset != 0 { DEEP_VEINS } else { VEINS } {
-            let margin = (length + 1) / 2;
-            for a in (x0 - margin).div_euclid(s)..=(x0 + 15 + margin).div_euclid(s) {
-                for c in (z0 - margin).div_euclid(s)..=(z0 + 15 + margin).div_euclid(s) {
-                    for from in (min..=max).step_by(s as usize) {
-                        let salt = g.seed ^ (i32::from(id) * 713) ^ (from * 911);
-                        let mut r = Mulberry32::from_hash(hash2(a, c, salt));
-                        if r.next() > chance {
-                            continue;
-                        }
-                        let x = a * s + r.below(s);
-                        let z = c * s + r.below(s);
-                        let y = from + r.below(s.min(max - from + 1));
-                        let (mut u, mut v, mut w) = (x, z, y);
-                        for j in 0..length {
-                            if j == length >> 1 {
-                                (u, v, w) = (x, z, y);
-                            }
-                            if u >= x0 && u < x0 + 16 && v >= z0 && v < z0 + 16 && w >= min && w <= max {
-                                let i = block_index(u - x0, w, v - z0);
-                                if matches!(data[i], b::STONE | b::GRANITE | b::SLATE | b::BASALT | b::LIMESTONE) {
-                                    data[i] = id;
-                                }
-                            }
-                            u += r.below(3) - 1;
-                            v += r.below(3) - 1;
-                            w += round(r.next() * 1.5 - 0.75) as i32;
-                        }
+    /// Магматическая порода — кайма лавы: вплотную чаще, через блок — реже. Смотрим только внутри чанка
+    fn lava_rim(g: &Generator, data: &mut Blocks, x0: i32, z0: i32) {
+        for y in 2..=6 {
+            for z in 0..16 {
+                for x in 0..16 {
+                    let i = block_index(x, y, z);
+                    if !is_host(data[i]) {
+                        continue;
+                    }
+                    let lava = |u: i32, w: i32, v: i32| {
+                        (0..16).contains(&u) && (0..16).contains(&v) && data[block_index(u, w, v)] == b::LAVA
+                    };
+                    let near = |far: i32| {
+                        (-1..=1).any(|dy: i32| {
+                            (-far..=far).any(|dz: i32| {
+                                (-far..=far).any(|dx: i32| dx.abs() + dy.abs() + dz.abs() == far && lava(x + dx, y + dy, z + dz))
+                            })
+                        })
+                    };
+                    let chance = if near(1) {
+                        0.1
+                    } else if near(2) {
+                        0.02
+                    } else {
+                        continue;
+                    };
+                    if hash2(x0 + x, z0 + z, g.seed ^ (5077 + y * 131)) < chance {
+                        data[i] = b::MAGMA;
                     }
                 }
             }
         }
     }
+
+    /// Рудные жилы: каждая начинается в своей клетке и блуждает, поэтому заходит и в соседние чанки
+    pub fn ores(&self, g: &Generator, data: &mut Blocks, x0: i32, z0: i32) {
+        let rich = g.features.version >= 4;
+        if rich {
+            Self::lava_rim(g, data, x0, z0);
+        }
+        let veins: &[Vein] = if rich {
+            &RICH_VEINS
+        } else if g.offset != 0 {
+            &DEEP_VEINS
+        } else {
+            &VEINS
+        };
+        for &vein in veins {
+            lay(g, data, x0, z0, vein);
+        }
+    }
+}
+
+/// Алмазы поверх готового чанка прежнего мира
+pub fn late_diamonds(g: &Generator, data: &mut Blocks, cx: i32, cz: i32) {
+    let vein = if g.offset != 0 { LATE } else { LATE_SHALLOW };
+    lay(g, data, cx * 16, cz * 16, vein);
+}
+
+/// Выше этого алмазов не бывает
+pub fn diamond_top(g: &Generator) -> i32 {
+    if g.offset != 0 { LATE.2 } else { LATE_SHALLOW.2 }
+}
+
+/// Жилы одной руды в чанке
+fn lay(g: &Generator, data: &mut Blocks, x0: i32, z0: i32, (id, min, max, s, chance, length): Vein) {
+    let margin = (length + 1) / 2;
+    for a in (x0 - margin).div_euclid(s)..=(x0 + 15 + margin).div_euclid(s) {
+        for c in (z0 - margin).div_euclid(s)..=(z0 + 15 + margin).div_euclid(s) {
+            for from in (min..=max).step_by(s as usize) {
+                let salt = g.seed ^ (i32::from(id) * 713) ^ (from * 911);
+                let mut r = Mulberry32::from_hash(hash2(a, c, salt));
+                if r.next() > chance {
+                    continue;
+                }
+                let x = a * s + r.below(s);
+                let z = c * s + r.below(s);
+                let y = from + r.below(s.min(max - from + 1));
+                let (mut u, mut v, mut w) = (x, z, y);
+                for j in 0..length {
+                    if j == length >> 1 {
+                        (u, v, w) = (x, z, y);
+                    }
+                    if u >= x0 && u < x0 + 16 && v >= z0 && v < z0 + 16 && w >= min && w <= max {
+                        let i = block_index(u - x0, w, v - z0);
+                        if is_host(data[i]) {
+                            data[i] = id;
+                        }
+                    }
+                    u += r.below(3) - 1;
+                    v += r.below(3) - 1;
+                    w += round(r.next() * 1.5 - 0.75) as i32;
+                }
+            }
+        }
+    }
+}
+
+/// В какой породе бывают руды
+fn is_host(id: Id) -> bool {
+    matches!(id, b::STONE | b::GRANITE | b::SLATE | b::BASALT | b::LIMESTONE)
 }
 
 fn climate_noise(g: &Generator, x: i32, z: i32) -> (f64, f64, f64) {

@@ -1,22 +1,25 @@
 //! Живое и летучее вокруг: овцы, коровы, куры, враги, частицы, погода, огонь, тени вещей и столбы над местами смерти.
 
 use dreamland_art::mobs;
-use dreamland_art::shelf::{MeshId, Paint, PictureId, Shelf};
+use dreamland_art::shelf::{Cast, MeshId, Paint, PictureId, PuppetId, Shelf};
 use dreamland_core::blocks::shapes::Blocks;
 use dreamland_core::blocks::tables;
 use dreamland_core::math::{Point, floor, smoothstep};
+use dreamland_core::mobs::cow::grown;
 use dreamland_core::mobs::sheep::rig::{FACE_PART, wool_tint};
-use glam::{DAffine3, DQuat, DVec3};
+use glam::{Affine3A, DAffine3, DQuat, DVec3};
 
 use super::{Dress, HURT, PLAIN, Props, hex};
 use crate::creatures::{Foe, Rig};
+use crate::debug::edges;
 use crate::drops::Lying;
 use crate::figure::at;
 use crate::light::Rgb;
 use crate::mobs::bones::EYE;
-use crate::mobs::flock;
+use crate::mobs::{cow, flock};
 use crate::particles::Pool;
 use crate::session::Session;
+use crate::studio::Studio;
 
 /// Раненый враг вспыхивает
 const RED: u32 = 0xff_3731;
@@ -35,6 +38,7 @@ pub struct Models {
     wool: PictureId,
     faces: PictureId,
     sheep: [Option<MeshId>; 14],
+    cow: PuppetId,
     grain: PictureId,
     foe: MeshId,
     bones: PictureId,
@@ -56,6 +60,7 @@ impl Models {
             wool: s.picture(mobs::fleece()),
             faces: s.picture(mobs::faces()),
             sheep: mobs::sheep().map(|m| m.map(|m| s.mesh(m))),
+            cow: mobs::cow(s),
             grain: s.picture(mobs::grain()),
             foe: s.mesh(mobs::foe_cube()),
             bones: s.picture(mobs::bones()),
@@ -79,8 +84,8 @@ fn times(a: Rgb, b: Rgb) -> Rgb {
 
 impl Props {
     /// Всё живое и летучее одного кадра
-    pub(super) fn around(&mut self, s: &Session) {
-        self.beasts(s);
+    pub(super) fn around(&mut self, s: &Session, cast: &mut Cast) {
+        self.beasts(s, cast);
         for f in s.foes.list.values().filter(|f| f.body.seen) {
             self.foe(f, s);
         }
@@ -116,11 +121,60 @@ impl Props {
         }
     }
 
-    fn beasts(&mut self, s: &Session) {
+    /// Корова целиком: `place` — в мире, `skin` — матрицы её костей
+    pub fn cow(&self, place: DAffine3, skin: &cow::Puppet, light: Rgb, fog: f32, cast: &mut Cast) {
+        let root = DAffine3 { translation: place.translation - self.eye, ..place };
+        let root = Affine3A::from_mat3_translation(root.matrix3.as_mat3(), root.translation.as_vec3());
+        let bones = skin.skin.iter().map(|m| {
+            let m = root * *m;
+            [0, 1, 2].map(|k| [m.x_axis[k], m.y_axis[k], m.z_axis[k], m.translation[k]])
+        });
+        cast.doll(self.models.cow, light.map(|c| c as f32), fog, self.air * fog, bones);
+    }
+
+    /// Просмотрщик: корова и поверх неё — скелет, оси, коробка. Место — ноль, глаз — тоже: камера вся в матрице вида
+    pub fn studio(&mut self, st: &Studio, cow: &mut Cast, marks: &mut Cast) {
+        (self.eye, self.air) = (DVec3::ZERO, 0.0);
+        let place = cow::place(DVec3::ZERO, 0.0, 1.0);
+        self.cow(place, &st.cow, [1.0; 3], f32::from(u8::from(st.shade)), cow);
+        let [bones, axes, hitbox] = st.marks;
+        let mut stick = |a: DVec3, b: DVec3, thick: f64, color: u32| {
+            let (mid, along) = ((a + b) / 2.0, b - a);
+            let turn =
+                if along.length() > 1e-6 { DQuat::from_rotation_arc(DVec3::Z, along.normalize()) } else { DQuat::IDENTITY };
+            let size = DVec3::new(thick, thick, along.length() + thick);
+            let look = Dress { light: hex(color), fog: false, ..PLAIN };
+            self.put(self.cube, self.white, DAffine3::from_scale_rotation_translation(size, turn, mid), look);
+        };
+        if bones {
+            for (a, b) in st.cow.sticks() {
+                stick(place.transform_point3(a), place.transform_point3(b), 0.012, 0x2b_d97c);
+            }
+        }
+        for bone in st.cow.bones.iter().filter(|_| axes) {
+            let at = place.transform_point3(bone.translation.as_dvec3());
+            for (axis, color) in [(bone.x_axis, 0xe5_4040), (bone.y_axis, 0x3f_c04a), (bone.z_axis, 0x3f_7de5)] {
+                let to = place.transform_vector3(axis.as_dvec3()).normalize_or_zero();
+                stick(at, at + to * 0.07, 0.008, color);
+            }
+        }
+        if hitbox {
+            for (a, b) in edges(st.cow.hitbox()) {
+                stick(a, b, 0.01, 0xff_6843);
+            }
+        }
+        self.finish(marks);
+    }
+
+    fn beasts(&mut self, s: &Session, cast: &mut Cast) {
         for (&id, b) in s.herd.list.iter().filter(|(_, b)| b.seen) {
             let up = if b.kind > 0 { 0.75 } else { 0.8 };
             let light = self.lit(s, Point::new(b.at.x, b.at.y + up, b.at.z));
             let light = if b.flash > 0.0 { times(light, HURT) } else { light };
+            if let Some(puppet) = &b.cow {
+                self.cow(cow::place(at(b.at), b.yaw, grown(b.young)), puppet, light, 1.0, cast);
+                continue;
+            }
             if b.kind > 0 {
                 for &(place, color) in &b.boxes {
                     self.put(self.cube, self.white, place, Dress { light: times(color, light), ..PLAIN });

@@ -10,8 +10,10 @@ use dreamland_core::items::Item;
 use dreamland_core::items::gear::Worn;
 use dreamland_core::math::{Point, smoothstep};
 use dreamland_core::protocol::from_server::{Moved, Player};
+use dreamland_core::survival::SURVIVAL;
 use glam::{DAffine3, DQuat, DVec3, EulerRot};
 
+use crate::flask::is_flask;
 use crate::hand::{Gesture, PX, has_model};
 use crate::light::{Glow, Rgb};
 
@@ -78,6 +80,12 @@ pub struct Figure {
     pub to_crouch: bool,
     pub drinks: bool,
     drink: f64,
+    /// Сколько уже пьёт: сначала вторая рука открывает бутылку
+    drinking: f64,
+    /// Набирает воду
+    pub dips: bool,
+    dip: f64,
+    uncork: f64,
     /// Край уступа: на сколько блоков он выше ног
     pub climbs: Option<f64>,
     climb: f64,
@@ -119,7 +127,11 @@ impl Figure {
             }
         };
         near(&mut self.crouch, f64::from(u8::from(self.to_crouch)), CROUCH_RATE);
-        near(&mut self.drink, f64::from(u8::from(self.drinks)), DRINK_RATE);
+        self.drinking = if self.drinks { self.drinking + dt } else { 0.0 };
+        let opening = self.drinking < SURVIVAL.drink.open_time && self.item.is_some_and(is_flask);
+        near(&mut self.uncork, f64::from(u8::from(self.drinks && opening)), DRINK_RATE);
+        near(&mut self.drink, f64::from(u8::from(self.drinks && !opening)), DRINK_RATE);
+        near(&mut self.dip, f64::from(u8::from(self.dips)), DRINK_RATE);
         if let Some(edge) = self.climbs {
             self.to_edge = edge;
         }
@@ -163,7 +175,11 @@ impl Figure {
             look * reach,
             DRINK_IN * drink - 0.32 * reach + 0.22 * wind + if carrying { 0.16 * (1.0 - drink) } else { 0.0 },
         );
+        // Открывает: обе кисти сходятся перед грудью; набирает — рука вниз и вперёд
+        right.x += (1.05 + lean - right.x) * self.uncork + (0.85 - right.x) * self.dip;
+        right.z += (-0.5 - right.z) * self.uncork;
         let mut left = -swing + lean * 0.4;
+        left += (1.3 + lean - left) * self.uncork;
         let mut legs = [-swing - CROUCH_LEGS * crouch, swing - CROUCH_LEGS * crouch];
         if self.climb > 0.0 {
             let to = |from: f64, value: f64| from + (value - from) * self.climb;
@@ -190,7 +206,7 @@ impl Figure {
                 (Limb::Torso, torso),
                 (Limb::Head, torso * pivot(0.0, 12.0, head)),
                 (Limb::RightArm, right_arm),
-                (Limb::LeftArm, torso * pivot(-side, 10.0, DQuat::from_rotation_x(left))),
+                (Limb::LeftArm, torso * pivot(-side, 10.0, yxz(left, 0.0, 0.62 * self.uncork))),
                 (Limb::RightLeg, model * pivot(2.0, 12.0, DQuat::from_rotation_x(legs[0]))),
                 (Limb::LeftLeg, model * pivot(-2.0, 12.0, DQuat::from_rotation_x(legs[1]))),
                 (Limb::Cape, torso * DAffine3::from_rotation_translation(DQuat::from_rotation_x(cape), CAPE_AT)),

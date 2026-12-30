@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::io::Read;
 use std::path::PathBuf;
 
-use dreamland_core::blocks::{Id, tables};
+use dreamland_core::blocks::{DIAMOND_ORE, Id, tables};
 use dreamland_core::config::{CHUNK, CHUNK_VOLUME, HEIGHT};
 use dreamland_core::math::Mulberry32;
 use dreamland_core::mesh::light::Around;
@@ -15,6 +15,9 @@ use dreamland_core::mesh::{Built, CubeFace, FACES, Mesher, Near, Quad, Sink, ao_
 use dreamland_core::world::{Blocks, Chunk, Features, Generator, block_index};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+
+/// Последние миры прежней игры: с ними сверяем
+const OLD_GAME: Features = Features { version: 3, ..Features::NEW };
 
 /// Записывает всё подряд, как прежний сборщик: сплошное, с вырезом, вода
 #[derive(Default)]
@@ -244,7 +247,7 @@ fn chunks(case: &Value) -> ([Chunk; 9], [i32; 2]) {
     let t = tables();
     let number = |key: &str| mix[key].as_f64().unwrap();
     let list: Vec<Id> = match mix["blocks"].as_array().unwrap() {
-        names if names[0] == "*" => (1..t.blocks.len() as Id).collect(),
+        names if names[0] == "*" => (1..DIAMOND_ORE).collect(),
         names => names.iter().map(|n| t.id(n.as_str().unwrap()).unwrap()).collect(),
     };
     let mut rnd = Mulberry32::new(number("seed") as u32);
@@ -445,7 +448,7 @@ fn neighbours_fade_into_each_other() {
 fn light_print() {
     const R: i32 = 7;
     const SIDE: i32 = R * 2 + 3;
-    let g = Generator::new(20, Features::NEW);
+    let g = Generator::new(20, OLD_GAME);
     let world: Vec<Chunk> = (0..SIDE * SIDE).map(|n| g.generate_chunk(n % SIDE - R - 1, n / SIDE - R - 1)).collect();
     let (mut sky, mut fire, mut burning, mut quads) = (Sha256::new(), Sha256::new(), 0, [0; 3]);
     let mut mesher = Mesher::default();

@@ -127,10 +127,13 @@ fn replay(run: &Value) -> bool {
         local: run["local"] == true,
         token: run["token"].as_str().map(str::to_owned),
         natural: run["natural"] == true,
+        classic: true, // у прежней игры коровы жили по-овечьи
         seed: run["seed"].as_u64().unwrap() as u32,
         ..Options::default()
     };
-    let game = Game::new(open(&dir, max).unwrap(), options, start);
+    let mut world = open(&dir, max).unwrap();
+    world.without_diamonds();
+    let game = Game::new(world, options, start);
     let mut talk = Talk { game, keys: BTreeMap::new(), got: BTreeMap::new() };
     let mut wrong = 0;
     for (i, e) in run["log"].as_array().unwrap().iter().enumerate() {
@@ -207,6 +210,14 @@ fn replay(run: &Value) -> bool {
 fn check(name: &str) {
     let short = std::env::var("TALK").is_ok();
     let run = common::json(&format!("{}talk-{name}.json.gz", if short { "../target/" } else { "" }));
+    // Записано на сообщениях 30; в 31 добавились только алмазы, а здесь
+    // «diamond» был выдуманным предметом
+    let now = run
+        .to_string()
+        .replace("\"v\":30,", "\"v\":31,")
+        .replace("у сервера 30", "у сервера 31")
+        .replace("\"id\":\"diamond\"", "\"id\":\"нет такого\"");
+    let run: Value = serde_json::from_str(&now).expect("разговор");
     assert!(replay(&run), "ответы разошлись");
 }
 

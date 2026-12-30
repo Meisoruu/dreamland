@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gunzipSync, zstdDecompressSync } from 'node:zlib';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const what = process.argv[2] ?? 'dry';
@@ -47,16 +48,22 @@ async function source(send) {
     git(ROOT, ['checkout-index', '-z', '--stdin', `--prefix=${copy.replaceAll('\\', '/')}/`], { env, input: files.join('\0') });
     fs.writeFileSync(path.join(copy, 'DEVELOPMENT.md'), git(ROOT, ['show', 'HEAD:README.md']));
 
+    // Сжатое (gz, сцены Blender) смотрим развёрнутым: внутри бывают пути этого компьютера
+    const open = (file) => {
+      const data = fs.readFileSync(path.join(copy, file));
+      if (data.length > 4 && data.readUInt32LE(0) === 0xfd2fb528) return zstdDecompressSync(data);
+      return data[0] === 0x1f && data[1] === 0x8b ? gunzipSync(data) : data;
+    };
     // Личное ищем и в двоичных файлах; нули убираем, чтобы найти и UTF-16
     const emails = [['config', 'user.email'], ['config', '--global', 'user.email']].map((a) => {
       try { return git(ROOT, a).trim(); } catch { return ''; }
     });
     const own = [os.userInfo().username, os.hostname(), ...emails.filter((e) => !e.endsWith('@users.noreply.github.com'))]
       .filter((s) => s.length > 3).map((s) => s.toLowerCase());
-    const keys = /gh[pousr]_[a-z0-9]{30}|github_pat_[a-z0-9]|sk-ant-[a-z0-9]|akia[0-9a-z]{16}|-----begin [a-z ]*private key/;
+    const keys = /gh[pousr]_[A-Za-z0-9]{30}|github_pat_[A-Za-z0-9]|sk-ant-[a-z0-9]|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY/; // регистр важен: в звуке base64 бывает что угодно
     const bad = [...files, 'DEVELOPMENT.md'].filter((file) => {
-      const text = `${file}\n${fs.readFileSync(path.join(copy, file)).toString('latin1').replaceAll('\0', '')}`.toLowerCase();
-      return own.some((s) => text.includes(s)) || keys.test(text);
+      const text = `${file}\n${open(file).toString('latin1').replaceAll('\0', '')}`;
+      return own.some((s) => text.toLowerCase().includes(s)) || keys.test(text);
     });
     if (bad.length) throw new Error(`Личные данные или ключи, ничего не отправлено:\n${bad.join('\n')}`);
 

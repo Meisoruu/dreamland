@@ -9,9 +9,10 @@ use std::time::Duration;
 
 use common::{alike, folder, json, list, open, quick, world};
 use dreamland_core::blocks::shapes::{Blocks, World};
-use dreamland_core::blocks::{AIR, Id, PLANKS, STONE, tables};
+use dreamland_core::blocks::{AIR, DIAMOND_ORE, Id, PLANKS, STONE, tables};
 use dreamland_core::math::{Mulberry32, Point};
 use dreamland_core::mobs::enemies::Difficulty;
+use dreamland_core::world::Features;
 use dreamland_server::region::{self, Entry};
 use dreamland_server::store::{MAX_MODS, SaveNews, SavedPlayer, WorldStore};
 use dreamland_server::worlds;
@@ -166,7 +167,9 @@ fn replay(root: &Path, n: usize, world: &Value) {
         assert_eq!(w.mod_count() as u64, round["count"].as_u64().unwrap());
         assert_eq!(w.save_now(), SaveNews::Saved);
         assert!(!w.dirty());
-        let level: Value = serde_json::from_slice(&fs::read(dir.join("level.json")).unwrap()).unwrap();
+        let mut level: Value = serde_json::from_slice(&fs::read(dir.join("level.json")).unwrap()).unwrap();
+        // Единственное отличие от прежней игры: где под землёй уже бывали и алмазов не будет
+        assert!(level.as_object_mut().unwrap().remove("opened").is_some_and(|v| v.is_array()));
         assert!(alike(&level, &round["level"]), "level.json {n}.{k}\nсейчас {level}\nбыло   {}", round["level"]);
         let regions: BTreeMap<String, Vec<u8>> = names(&dir)
             .into_iter()
@@ -449,4 +452,74 @@ fn list_of_worlds() {
     worlds::clear_bench(&root).unwrap();
     assert!(!bench.exists() && worlds::clear_bench(&root).is_ok());
     assert_eq!(tables().blocks[STONE as usize].name, "stone");
+}
+
+/// Прежние миры получают алмазы, но не там, где под землёй уже бывали
+#[test]
+fn old_worlds_get_diamonds_in_untouched_places() {
+    for (caves, deep) in [(3, true), (2, false), (1, false)] {
+        let name = format!("diamonds{caves}");
+        let level =
+            json!({ "seed": 20, "land": if deep { 2 } else { 1 }, "trees": 2, "caves": caves, "time": 400, "players": {} });
+        let mut w = world(&name, &level);
+        let dir = w.dir.clone();
+        // Мир, в котором уже копали: до первого открытия новой версией поля «opened» в нём нет
+        let ores = |w: &WorldStore, r: i32| {
+            let mut out = Vec::new();
+            for cz in -r..r {
+                for cx in -r..r {
+                    let now = w.chunk_now(cx, cz);
+                    // Клиент создаёт землю сам, без алмазов, и накладывает присланное
+                    let mut client = w.generator.generate_chunk(cx, cz).data;
+                    assert!(!client.contains(&DIAMOND_ORE));
+                    for (i, id) in w.chunk_mods(cx, cz) {
+                        client[usize::from(i)] = id;
+                    }
+                    assert!(client[..] == now[..], "у клиента другой чанк {cx} {cz}");
+                    out.extend((0..now.len()).filter(|&i| now[i] == DIAMOND_ORE).map(|i| (cx, cz, i)));
+                }
+            }
+            out
+        };
+        let all = ores(&w, 8);
+        assert!((250..700).contains(&all.len()), "алмазов в 256 чанках: {}", all.len());
+        let top = if deep { 17 } else { 9 };
+        assert!(all.iter().all(|&(.., i)| (2..=top).contains(&(i >> 8))));
+
+        // Раскопано под землёй рядом с алмазом, дом — на поверхности другого чанка
+        let (cx, cz, i) = all[0];
+        let at = (cx * 16 + (i & 15) as i32, (i >> 8) as i32, cz * 16 + (i >> 4 & 15) as i32);
+        let far = *all.iter().find(|a| (a.0 - cx).abs() > 2 && (a.1 - cz).abs() > 2).unwrap();
+        w.replace(at.0, at.1, at.2, AIR, false).unwrap();
+        w.replace(far.0 * 16 + 8, 90, far.1 * 16 + 8, STONE, false).unwrap();
+        assert!(matches!(w.save_now(), SaveNews::Saved));
+        let path = dir.join("level.json");
+        let mut saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!((&saved["caves"], &saved["rich"]), (&json!(caves), &Value::Null));
+        saved.as_object_mut().unwrap().remove("opened").unwrap();
+        fs::write(&path, saved.to_string()).unwrap();
+        drop(w);
+
+        let mut w = WorldStore::open(&dir, None).unwrap();
+        let left = ores(&w, 8);
+        assert!(!left.iter().any(|a| (a.0, a.1) == (cx, cz)), "алмазы там, где уже копали");
+        assert!(left.contains(&far) && left.len() > all.len() * 9 / 10);
+        // Дальше копаем уже при алмазах: остальные остаются, вынутый не возвращается
+        let p = (far.0 * 16 + (far.2 & 15) as i32, (far.2 >> 8) as i32, far.1 * 16 + (far.2 >> 4 & 15) as i32);
+        assert_eq!(w.replace(p.0, p.1, p.2, AIR, false), Some(DIAMOND_ORE));
+        assert!(matches!(w.save_now(), SaveNews::Saved));
+        drop(w);
+        let w = WorldStore::open(&dir, None).unwrap();
+        let end: Vec<_> = left.into_iter().filter(|&a| a != far).collect();
+        assert_eq!(ores(&w, 8), end);
+    }
+}
+
+/// Новый мир открывается и версией 2.0.0: она знает только третьи пещеры
+#[test]
+fn new_world_is_safe_for_the_previous_version() {
+    let w = world("rich", &json!({ "seed": 20, "land": 2, "trees": 2, "caves": 3, "rich": true, "flora": true }));
+    assert_eq!(w.generator.features, Features::NEW);
+    let level = w.level_json();
+    assert_eq!((&level["caves"], &level["rich"], &level["opened"]), (&json!(3), &json!(true), &Value::Null));
 }

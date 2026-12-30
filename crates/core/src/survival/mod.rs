@@ -32,6 +32,8 @@ pub struct Thirst {
 
 #[derive(Clone, Debug)]
 pub struct Drink {
+    /// Сколько секунд вторая рука открывает бутылку: пить — после
+    pub open_time: f64,
     /// Сколько держать бутылку, с
     pub hold_time: f64,
     /// Единиц жажды за бутылку
@@ -125,7 +127,16 @@ pub static SURVIVAL: Survival = Survival {
         regen_full: 0.7,
         regen_slow: 0.5,
     },
-    drink: Drink { hold_time: 1.2, bottle_gain: 6.0, sip_time: 0.5, sip_gain: 1.0, salt_sip_gain: -1.0, slack: 0.8, lag: 150.0 },
+    drink: Drink {
+        open_time: 0.5,
+        hold_time: 1.2,
+        bottle_gain: 6.0,
+        sip_time: 0.5,
+        sip_gain: 1.0,
+        salt_sip_gain: -1.0,
+        slack: 0.8,
+        lag: 150.0,
+    },
     poison: Poison { chance_bottle: 0.7, chance_sip: 0.7, duration: 15.0, damage_every: 2.0, damage: 1, damage_floor: 1 },
     fall: Fall { height: 4, damage: 1 },
     air: Air { seconds: 15.0, damage: 2, every: 1.0, regain: 1.0, bubbles: 10, bubble_every: 0.3 },

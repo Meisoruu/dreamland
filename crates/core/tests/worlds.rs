@@ -7,7 +7,8 @@ use sha2::{Digest, Sha256};
 const fn features(flora: bool, version: u8, trees: bool, land: u8) -> Features {
     Features { flora, version, trees, land }
 }
-const NEW: Features = Features::NEW;
+/// Последние миры прежней игры
+const NEW: Features = Features { version: 3, ..Features::NEW };
 const OLD5: Features = features(true, 3, true, 1);
 const OLD4: Features = features(true, 3, false, 1);
 const OLD3: Features = features(true, 2, false, 1);
@@ -130,4 +131,53 @@ fn edges_of_worlds_with_caves() {
 #[test]
 fn edges_of_deep_worlds() {
     old_world(1, OLD5, "b913c23f50c3c159ba94d0fa");
+}
+
+/// Новые миры (их в прежней игре нет): алмазы глубоко и редко, магматическая порода — только у лавы и её мало
+#[test]
+fn diamonds_are_deep_and_magma_hugs_lava() {
+    use dreamland_core::blocks::{DIAMOND_ORE, IRON_ORE, MAGMA, is_lava};
+    let mut magma = [0; 2];
+    let (mut diamonds, mut iron) = (Vec::new(), 0);
+    for (i, version) in [3, 4].into_iter().enumerate() {
+        for seed in [20, 1234] {
+            let g = Generator::new(seed, Features { version, ..Features::NEW });
+            for (cx, cz) in (0..8).flat_map(|x| (0..8).map(move |z| (x * 5, z * 5))) {
+                let data = g.generate_chunk(cx, cz).data;
+                let at = |x: i32, y: i32, z: i32| data[(x + z * 16 + y * 256) as usize];
+                for (k, &b) in data.iter().enumerate() {
+                    let [x, y, z] = [k % 16, k / 256, k / 16 % 16].map(|v| v as i32);
+                    if version == 4 && b == IRON_ORE {
+                        iron += 1;
+                    }
+                    if b == DIAMOND_ORE {
+                        diamonds.push((version, y));
+                    }
+                    if b != MAGMA {
+                        continue;
+                    }
+                    magma[i] += 1;
+                    let near = (-2..=2i32).any(|a| {
+                        (-1..=1i32).any(|b| {
+                            (-2..=2i32).any(|c| {
+                                let (u, v, w) = (x + a, y + b, z + c);
+                                let inside = (0..16).contains(&u) && (0..16).contains(&w) && v >= 0;
+                                a.abs() + b.abs() + c.abs() <= 2 && inside && is_lava(at(u, v, w))
+                            })
+                        })
+                    });
+                    assert!(version == 3 || near, "порода без лавы рядом: зерно {seed}, чанк {cx} {cz}, {x} {y} {z}");
+                }
+            }
+        }
+    }
+    println!(
+        "магматической породы было {}, стало {}; алмазной руды {} на 128 чанков, железной {iron}",
+        magma[0],
+        magma[1],
+        diamonds.len()
+    );
+    assert!(magma[1] > 0 && magma[1] * 3 < magma[0], "было {}, стало {}", magma[0], magma[1]);
+    assert!(diamonds.iter().all(|&(v, y)| v == 4 && (1..=20).contains(&y)), "{diamonds:?}");
+    assert!(diamonds.len() > 60 && diamonds.len() * 4 < iron, "алмазов {}, железа {iron}", diamonds.len());
 }

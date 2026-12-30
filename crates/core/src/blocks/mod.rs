@@ -329,6 +329,7 @@ fn build() -> Tables {
     land::install(&mut b);
     lantern::install(&mut b);
     campfire::install(&mut b);
+    caves::install_newest(&mut b);
     finish(b)
 }
 

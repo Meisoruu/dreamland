@@ -7,11 +7,12 @@ use std::f64::consts::{PI, TAU};
 use dreamland_core::blocks::shapes::{Blocks, ray_box};
 use dreamland_core::math::{Mulberry32, Point, atan2, clamp, exp, floor, hypot2};
 use dreamland_core::mobs::anim::{Action, Animator};
+use dreamland_core::mobs::cow::{BOXES, grown};
 use dreamland_core::mobs::enemies::{Kind, Species, State as FoeState, body, rules};
 use dreamland_core::mobs::motion::{Corpse, Playback, Track};
 use dreamland_core::mobs::sheep::clips::{self, Clip};
 use dreamland_core::mobs::sheep::faces::Face;
-use dreamland_core::mobs::sheep::rig::{HITBOX, to_local, turned};
+use dreamland_core::mobs::sheep::rig::{HITBOX, Hitbox, to_local, turned};
 use dreamland_core::mobs::sheep::{LOOK_PITCH, LOOK_YAW, Pack, Segment};
 use dreamland_core::protocol::from_server::Enemies;
 use glam::{DAffine3, DQuat, DVec3};
@@ -21,7 +22,7 @@ use crate::light::Rgb;
 use crate::mobs::bones::SNAPS;
 use crate::mobs::flock::Body;
 use crate::mobs::foe::Moment;
-use crate::mobs::{bones, foe, stock};
+use crate::mobs::{bones, cow, foe, stock};
 use crate::particles::Kind as Mote;
 use crate::sight::Sight;
 
@@ -75,15 +76,17 @@ pub struct Beast {
     corpse: Corpse,
     /// До следующего голоса, с
     pub voice: f64,
-    /// Насколько спит корова или курица, 0…1
+    /// Насколько спит курица, 0…1
     pub nap: f64,
     pub body: Body,
     /// Лицо в этом кадре
     pub shown: Face,
     /// В кадре
     pub seen: bool,
-    /// Коробки коровы или курицы: место и цвет
+    /// Коробки курицы: место и цвет
     pub boxes: Vec<(DAffine3, Rgb)>,
+    /// Корова из Blender
+    pub cow: Option<Box<cow::Puppet>>,
     /// Клип, выбранный отладкой, и до какого момента его играть
     pub forced: Option<(Clip, f64)>,
 }
@@ -106,7 +109,19 @@ impl Beast {
     }
 
     pub fn scale(&self) -> f64 {
-        (1.0 - f64::from(self.young) * 0.47 / 15.0) * [1.0, 1.25, 0.65][usize::from(self.kind.min(2))]
+        grown(self.young) * [1.0, 1.25, 0.65][usize::from(self.kind.min(2))]
+    }
+
+    /// Коробка, в которую целятся, — в системе зверя
+    pub fn hitbox(&self) -> Hitbox {
+        let mut b = *HITBOX;
+        let mut k = self.scale();
+        if let Some(cow) = &self.cow {
+            (b, k) = (BOXES[usize::from(cow.lying())], grown(self.young));
+        } else if self.asleep {
+            b.y[1] -= SLEEP_DROP;
+        }
+        Hitbox { x: b.x.map(|v| v * k), y: b.y.map(|v| v * k), z: b.z.map(|v| v * k) }
     }
 }
 
@@ -173,6 +188,7 @@ impl Herd {
                 shown: Face::ALL[0],
                 seen: false,
                 boxes: Vec::new(),
+                cow: None,
                 forced: None,
             });
             let before = (b.clip_start, b.speed);
@@ -192,6 +208,11 @@ impl Herd {
                 b.speed = speed; // стоит — темп шага прежний
             }
             b.asleep = clip == Clip::Sleep;
+            if b.kind == 1 {
+                let puppet = b.cow.get_or_insert_with(|| Box::new(cow::Puppet::new(flags, b.state, clip, start, speed > 0.0)));
+                puppet.tell(flags, b.state, clip, start, speed > 0.0, self.clock);
+                b.asleep = puppet.lying();
+            }
             (b.body.show.sent, b.body.show.asleep) = (b.face, b.asleep);
             if (new || changed || before != (b.clip_start, b.speed)) && b.forced.is_none() {
                 b.body.play(&self.animator, clip as usize, start, b.speed, self.clock);
@@ -206,6 +227,9 @@ impl Herd {
                 b.died = Some(when);
                 b.forced = None;
                 b.body.die(&self.animator, when, self.clock);
+                if let Some(cow) = &mut b.cow {
+                    cow.die(when, self.clock);
+                }
             }
             _ => drop(self.list.remove(&id)),
         }
@@ -257,17 +281,31 @@ impl Herd {
                 b.body.play(&self.animator, b.clip as usize, b.clip_start, b.speed, clock);
             }
             b.shown = b.body.show.step(dt, random);
-            if !b.asleep && b.died.is_none() {
+            // Корова мычит, когда открывает рот; остальные — когда вздумается
+            let mouth = b.cow.as_mut().filter(|c| c.known);
+            if let Some(cow) = mouth {
+                if b.died.is_none() && cow.moos(clock) {
+                    news.push(BeastNews::Sound { id, name: "bleat".into(), gain: 0.8, near: 16.0 });
+                }
+            } else if !b.asleep && b.died.is_none() {
                 b.voice -= dt;
                 if b.voice <= 0.0 {
                     b.voice = 6.0 + random.next() * 12.0;
                     news.push(BeastNews::Sound { id, name: "bleat".into(), gain: 0.8, near: 16.0 });
                 }
             }
-            b.seen = drawn < CROWD && sight.sees(Point::new(b.at.x, b.at.y + 0.6, b.at.z), 1.1);
+            let r = if b.cow.is_some() { 1.7 } else { 1.1 }; // корова длиннее, а погибшая ложится вбок
+            b.seen = drawn < CROWD && sight.sees(Point::new(b.at.x, b.at.y + 0.6, b.at.z), r);
             drawn += usize::from(b.seen);
             if !b.seen {
                 b.body.hide();
+                if let Some(cow) = &mut b.cow {
+                    cow.hide();
+                }
+                return true;
+            }
+            if let Some(cow) = &mut b.cow {
+                cow.step(clock);
                 return true;
             }
             let far = sight.eye.distance(b.at);
@@ -337,10 +375,8 @@ impl Herd {
     pub fn pick(&self, eye: Point, dir: Point, max: f64) -> Option<(i32, f64)> {
         let mut best = (0, max);
         for (&id, b) in self.list.iter().filter(|(_, b)| b.died.is_none()) {
-            let k = b.scale();
-            let top = (HITBOX.y[1] - if b.asleep { SLEEP_DROP } else { 0.0 }) * k;
-            let (x, z) = (HITBOX.x.map(|v| v * k), HITBOX.z.map(|v| v * k));
-            let area = [x[0], HITBOX.y[0], z[0], x[1], top, z[1]];
+            let Hitbox { x, y, z } = b.hitbox();
+            let area = [x[0], y[0], z[0], x[1], y[1], z[1]];
             let d = ray_box(to_local(eye, b.at, b.yaw), turned(dir, b.yaw), &area);
             if d < best.1 {
                 best = (id, d);

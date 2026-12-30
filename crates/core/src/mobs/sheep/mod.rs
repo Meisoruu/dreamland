@@ -5,6 +5,7 @@
 //! В покое следующее дело выбирается по весам со случайными таймерами. Лицо и анимация выводятся из состояния.
 
 pub mod clips;
+pub mod cow;
 pub mod faces;
 pub mod rig;
 
@@ -253,6 +254,8 @@ pub struct Sheep {
     pub lead: Option<Lead>,
     /// Гроза — идёт к своим
     pub storm: bool,
+    /// Жизнь коровы: свои клипы и свой распорядок. None — овца, курица или корова из прежней игры
+    pub cow: Option<cow::Life>,
 }
 
 impl Sheep {
@@ -304,6 +307,7 @@ impl Sheep {
             young: 0,
             lead: None,
             storm: false,
+            cow: None,
         }
     }
 
@@ -439,6 +443,9 @@ impl Sheep {
 
     /// Испугаться: убегать от (x, z) столько секунд; спящая просыпается
     pub fn scare(&mut self, x: f64, z: f64, time: f64, clock: f64) {
+        if self.cow.is_some() {
+            return self.scare_cow((x, z), clock);
+        }
         if self.hurt_t <= 0.0 {
             self.play(Clip::Scared, clock);
         }
@@ -455,7 +462,11 @@ impl Sheep {
     pub fn hurt(&mut self, damage: f64, x: f64, z: f64, clock: f64) -> bool {
         self.hp -= damage;
         self.hurt_t = 0.6;
-        self.play(Clip::Hurt, clock);
+        if self.cow.is_some() {
+            self.hurt_cow(clock);
+        } else {
+            self.play(Clip::Hurt, clock);
+        }
         let (dx, dz) = (self.x - x, self.z - z);
         let d = nonzero(hypot2(dx, dz));
         self.knock = Some(Knock { x: dx / d * 4.0, z: dz / d * 4.0, t: 0.25 });
@@ -466,6 +477,9 @@ impl Sheep {
 
     /// Команда хоста: включить состояние. from — откуда «опасность» (игрок)
     pub fn force(&mut self, name: &str, clock: f64, from: Option<&Watcher>, random: &mut Mulberry32) -> bool {
+        if self.cow.is_some() {
+            return self.force_cow(name, clock, from, random);
+        }
         match name {
             "crouch" | "joy_hop" => {
                 self.start_act(State::Act, if name == "crouch" { Clip::Crouch } else { Clip::JoyHop }, clock);
@@ -520,6 +534,9 @@ impl Sheep {
     /// Шаг поведения
     pub fn step(&mut self, ctx: &mut Ctx<'_, impl Blocks + ?Sized>) {
         self.now = ctx.clock;
+        if self.cow.is_some() {
+            return self.step_cow(ctx);
+        }
         self.behave(ctx);
         if self.jumped && self.act.is_none() {
             self.play(Clip::Jump, ctx.clock);

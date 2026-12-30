@@ -86,8 +86,17 @@ const SHAPES: [Shape; 8] = [
 const LATE: [(&str, &str); 4] =
     [("lava_edge", "Тонкий край лавы"), ("lava_falling", "Падающая лава"), ("obsidian", "Обсидиан"), ("cobblestone", "Булыжник")];
 
+/// Породы новой игры: их номера — после всех блоков прежней
+const NEWEST: [(&str, &str); 1] = [("diamond_ore", "Алмазная руда")];
+
 pub(super) fn names() -> impl Iterator<Item = &'static str> {
-    ROCKS.iter().map(|r| r.0).chain(SHAPES.iter().map(|s| s.0)).chain(LATE.iter().map(|r| r.0))
+    ROCKS.iter().map(|r| r.0).chain(SHAPES.iter().map(|s| s.0)).chain(LATE.iter().chain(&NEWEST).map(|r| r.0))
+}
+
+pub(super) fn install_newest(b: &mut Builder) {
+    for (name, title) in NEWEST {
+        b.def(name, title, Kind::Solid, [name; 3]);
+    }
 }
 
 pub(super) fn install(b: &mut Builder) {

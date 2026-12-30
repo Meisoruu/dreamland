@@ -82,6 +82,8 @@ pub struct Options {
     pub creative: bool,
     /// Животные и враги появляются сами
     pub natural: bool,
+    /// Коровы думают как в прежней игре: только для сверки с её записями
+    pub classic: bool,
     pub cfg: Survival,
     /// Зерно случайностей: добыча, погода, поведение
     pub seed: u32,
@@ -95,6 +97,7 @@ impl Default for Options {
             token: None,
             creative: false,
             natural: true,
+            classic: false,
             cfg: SURVIVAL.clone(),
             seed: crate::worlds::random_seed() as u32,
             timing: Timing { idle: 20_000.0, ping: 10_000.0, takeover: 5_000.0 },
@@ -160,7 +163,7 @@ impl Game {
         let (mut drops, mut graves) = (Drops::default(), Graves::default());
         graves.load(&mut drops, 0.0, &graves_saved);
         let mut flock = Flock::new(world.seed());
-        flock.natural = options.natural;
+        (flock.natural, flock.classic) = (options.natural, options.classic);
         flock.load(&flock_saved);
         let mut enemies = Enemies::new(world.difficulty);
         enemies.bones.load(&bones_saved);

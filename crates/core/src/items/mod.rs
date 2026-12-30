@@ -42,6 +42,7 @@ impl ToolKind {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tier {
+    Diamond,
     Iron,
     Wood,
     Stone,
@@ -50,6 +51,7 @@ pub enum Tier {
 impl Tier {
     pub fn name(self) -> &'static str {
         match self {
+            Self::Diamond => "diamond",
             Self::Iron => "iron",
             Self::Wood => "wood",
             Self::Stone => "stone",
@@ -254,6 +256,19 @@ pub const FUELS: [(&str, f64); 8] = [
     ("hay", 20.0),
 ];
 
+/// Каменный инструмент держится столько использований, алмазный — втрое дольше
+const STONE_USES: u32 = 130;
+const STURDY: u32 = STONE_USES * 3;
+
+/// Мотыга, кирка, топор и лопата из одного материала
+fn tools(tier: Tier, speed: f64, uses: u32, title: &str) -> [Info; 4] {
+    [(ToolKind::Hoe, "ая мотыга"), (ToolKind::Pickaxe, "ая кирка"), (ToolKind::Axe, "ый топор"), (ToolKind::Shovel, "ая лопата")]
+        .map(|(kind, end)| {
+            let tool = Some(Tool { kind, tier, speed, uses, damage: None });
+            Info { tool, ..Info::new(&format!("{}_{}", tier.name(), kind.name()), format!("{title}{end}"), 1) }
+        })
+}
+
 fn build() -> List {
     let mut items: Vec<Info> = Vec::new();
     for b in &tables().blocks {
@@ -271,18 +286,9 @@ fn build() -> List {
     items.push(blade("iron_sword", "Железный меч", Tier::Iron, 260, 7));
     items.push(Info::new("stick", "Палка", STACK));
     for (tier, speed, uses, title) in
-        [(Tier::Iron, 6.0, 260, "Железн"), (Tier::Wood, 2.0, 60, "Деревянн"), (Tier::Stone, 4.0, 130, "Каменн")]
+        [(Tier::Iron, 6.0, 260, "Железн"), (Tier::Wood, 2.0, 60, "Деревянн"), (Tier::Stone, 4.0, STONE_USES, "Каменн")]
     {
-        for (kind, end) in [
-            (ToolKind::Hoe, "ая мотыга"),
-            (ToolKind::Pickaxe, "ая кирка"),
-            (ToolKind::Axe, "ый топор"),
-            (ToolKind::Shovel, "ая лопата"),
-        ] {
-            let id = format!("{}_{}", tier.name(), kind.name());
-            let tool = Some(Tool { kind, tier, speed, uses, damage: None });
-            items.push(Info { tool, ..Info::new(&id, format!("{title}{end}"), 1) });
-        }
+        items.extend(tools(tier, speed, uses, title));
     }
     items.push(Info::new("bottle", "Стеклянная бутылка", SURVIVAL.bottle_stack));
     for (id, title, dirty) in
@@ -307,13 +313,16 @@ fn build() -> List {
     ] {
         items.push(Info::new(id, title, STACK));
     }
-    items.push(blade("stone_sword", "Каменный меч", Tier::Stone, 130, 6));
+    items.push(blade("stone_sword", "Каменный меч", Tier::Stone, STONE_USES, 6));
     items.push(blade("blunt_stone_sword", "Тупой каменный меч", Tier::Stone, 72, 5));
     items.push(blade("fang_knife", "Костяной нож", Tier::Stone, 90, 6));
     items.push(blade("dusk_blade", "Сумрачный клинок", Tier::Stone, 200, 8));
     for g in &GEAR {
         items.push(Info { wear: Some(g.at), ..Info::new(g.id, g.title, 1) });
     }
+    items.push(Info::new("diamond", "Алмаз", STACK));
+    items.push(blade("diamond_sword", "Алмазный меч", Tier::Diamond, STURDY, 8));
+    items.extend(tools(Tier::Diamond, 8.0, STURDY, "Алмазн"));
     let by_name = items.iter().enumerate().map(|(i, info)| (info.id.clone(), Item(i as u16))).collect();
     List { items, by_name }
 }
@@ -477,6 +486,7 @@ pub fn drops(id: Id, item: Option<Item>, random: &mut Mulberry32) -> Vec<Stack> 
             };
         }
         "coal_ore" => return one("coal"),
+        "diamond_ore" => return one("diamond"),
         "campfire_lit" | "campfire_wet" => return one("campfire"), // костёр гаснет и выпадает целым
         _ => {}
     }
@@ -501,6 +511,7 @@ pub fn attack_damage(item: Option<Item>) -> i32 {
         ToolKind::Hoe | ToolKind::Shears | ToolKind::Blade => 1,
     };
     let better = match tool.tier {
+        Tier::Diamond => 3,
         Tier::Iron => 2,
         Tier::Stone => 1,
         Tier::Wood => 0,

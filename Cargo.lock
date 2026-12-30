@@ -532,7 +532,7 @@ checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 
 [[package]]
 name = "dreamland"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "chrono",
  "dreamland-art",
@@ -552,7 +552,7 @@ dependencies = [
 
 [[package]]
 name = "dreamland-art"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "bytemuck",
  "dreamland-core",
@@ -565,7 +565,7 @@ dependencies = [
 
 [[package]]
 name = "dreamland-audio"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "cpal",
  "dreamland-core",
@@ -576,8 +576,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "dreamland-check"
+version = "2.1.0"
+dependencies = [
+ "dreamland-core",
+ "flate2",
+ "glam",
+ "png",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "dreamland-client"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "chrono",
  "cosmic-text",
@@ -597,9 +609,10 @@ dependencies = [
 
 [[package]]
 name = "dreamland-core"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "flate2",
+ "glam",
  "libm",
  "serde_json",
  "sha2",
@@ -607,7 +620,7 @@ dependencies = [
 
 [[package]]
 name = "dreamland-render"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "bytemuck",
  "dreamland-art",
@@ -619,7 +632,7 @@ dependencies = [
 
 [[package]]
 name = "dreamland-server"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "axum",
  "chrono",

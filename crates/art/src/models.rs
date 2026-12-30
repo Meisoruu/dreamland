@@ -279,8 +279,33 @@ static TOOLS: LazyLock<HashMap<&'static str, Tool>> = LazyLock::new(|| {
     out.insert("iron_sword", iron(&sword));
     out.insert("stone_sword", sword);
     out.insert("blunt_stone_sword", load!("blunt_stone_sword"));
+    // Алмазные — свои модели (tools/make-diamond-tools.py), ручка и верёвка каменных; на значке повёрнуты как каменные
+    macro_rules! diamond {
+        ($($name:literal like $twin:literal),*) => {$(
+            let bytes = include_bytes!(concat!("../data/", $name, ".bin"));
+            let view = out[$twin].view;
+            out.insert($name, Tool { view, ..read(bytes, include_bytes!(concat!("../data/", $name, ".png"))) });
+        )*};
+    }
+    diamond!(
+        "diamond_pickaxe" like "stone_pickaxe",
+        "diamond_axe" like "stone_axe",
+        "diamond_shovel" like "stone_shovel",
+        "diamond_hoe" like "stone_hoe",
+        "diamond_sword" like "stone_sword"
+    );
     out
 });
+
+/// Стеклянная бутылка по частям: стекло, шнурок на горлышке, пробка. Дно в нуле, вверх по Y
+pub fn bottle() -> [Tool; 3] {
+    let cork = include_bytes!("../data/bottle_cork.png");
+    [
+        read(include_bytes!("../data/bottle_glass.bin"), include_bytes!("../data/bottle_glass.png")),
+        read(include_bytes!("../data/bottle_cord.bin"), cork),
+        read(include_bytes!("../data/bottle_cork.bin"), cork),
+    ]
+}
 
 pub fn tool(item: Item) -> Option<&'static Tool> {
     TOOLS.get(item.name())

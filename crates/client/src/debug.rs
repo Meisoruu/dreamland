@@ -4,19 +4,24 @@
 use dreamland_core::blocks::shapes::Blocks;
 use dreamland_core::blocks::{AIR, Id, LAVA, MAGMA, is_lava, is_water_source, tables};
 use dreamland_core::math::{Point, floor};
+use dreamland_core::mobs::cow::{CowAnimation, Expression, grown};
 use dreamland_core::mobs::enemies::{Kind, State as FoeState, skeletons};
 use dreamland_core::mobs::sheep::State;
 use dreamland_core::mobs::sheep::clips::{CLIPS, Clip};
 use dreamland_core::mobs::sheep::faces::Face;
+use dreamland_core::mobs::sheep::rig::Hitbox;
 use dreamland_core::protocol::Cell;
 use dreamland_core::protocol::from_client::FromClient;
 use dreamland_core::world::caves::{CAVE_BIOMES, VEINS};
 use dreamland_core::world::places::Place;
 use dreamland_core::world::search::PLACE_FAR;
+use glam::{DAffine3, DQuat, DVec3};
 
 use crate::binds::Binds;
 use crate::creatures::Beast;
+use crate::figure::at;
 use crate::light::Rgb;
+use crate::mobs::cow::{self, Puppet};
 use crate::props::hex;
 use crate::session::Session;
 use crate::ui::{Area, Font, Look, To, Ui, font, id, rgb, rgba};
@@ -217,7 +222,10 @@ pub fn cycle(s: &mut Session, binds: &Binds, face: bool, back: bool) -> Option<i
 }
 
 /// Что играет у животного: основной клип и верхний слой
-fn playing(id: i32, b: &Beast) -> String {
+fn playing(id: i32, b: &Beast, now: f64) -> String {
+    if let Some(cow) = &b.cow {
+        return format!("№{id} {}", cow.about(now).lines().next().unwrap_or_default());
+    }
     let [base, upper] = b.body.clips();
     let name = |c: Option<usize>| c.map(|c| CLIPS.list[c].name.as_str());
     let upper = name(upper).map_or(String::new(), |u| format!(" + {u}"));
@@ -229,7 +237,7 @@ pub fn tag(ui: &mut Ui, s: &Session, id: i32) {
     let Some(b) = s.herd.list.get(&id) else { return };
     let Some([x, y]) = s.on_screen(Point::new(b.at.x, b.at.y + 1.75, b.at.z), ui.size) else { return };
     let f = Font { line: 1.4, ..font(13.0, 600, rgb(0xff_e9a8), &[]) };
-    let text = playing(id, b);
+    let text = playing(id, b, s.herd.clock);
     let [w, h] = ui.measure(&text, &f, None);
     let area = [(x - w / 2.0 - 8.0).round(), (y - h - 4.0).round(), w + 16.0, h + 4.0];
     ui.rect(area, &Look::fill(rgba(0x14_141e, 0.72)).round(6.0));
@@ -246,6 +254,8 @@ pub struct Panel {
     face: usize,
     seconds: u32,
     boxes: bool,
+    /// Скелет выбранной коровы
+    bones: bool,
     paths: bool,
     ranges: bool,
     /// Просили мир без агрессии, сервер ещё не ответил
@@ -262,6 +272,7 @@ impl Default for Panel {
             face: 0,
             seconds: 4,
             boxes: false,
+            bones: false,
             paths: false,
             ranges: false,
             asked: None,
@@ -276,10 +287,10 @@ const TEXT: Font = Font { line: 1.5, ..font(13.0, 400, INK, &[]) };
 const WIDTH: f32 = 360.0;
 
 /// Строка панели: кнопки и подписи одна за другой, не влезла — на следующую
-struct Flow {
-    left: f32,
-    x: f32,
-    y: f32,
+pub(crate) struct Flow {
+    pub left: f32,
+    pub x: f32,
+    pub y: f32,
 }
 
 impl Flow {
@@ -292,7 +303,7 @@ impl Flow {
         area
     }
 
-    fn line(&mut self) {
+    pub fn line(&mut self) {
         (self.x, self.y) = (self.left, self.y + 30.0);
     }
 
@@ -302,7 +313,7 @@ impl Flow {
         ui.label(area, text, f, To::Left);
     }
 
-    fn button(&mut self, ui: &mut Ui, text: &str, on: bool) -> bool {
+    pub fn button(&mut self, ui: &mut Ui, text: &str, on: bool) -> bool {
         let w = ui.measure(text, &TEXT, None)[0] + 16.0;
         let area = self.place(w);
         let t = ui.touch(id(("отладка", text)), area, false);
@@ -312,7 +323,7 @@ impl Flow {
         t.click && on
     }
 
-    fn tick(&mut self, ui: &mut Ui, text: &str, value: bool, on: bool) -> bool {
+    pub fn tick(&mut self, ui: &mut Ui, text: &str, value: bool, on: bool) -> bool {
         let w = ui.measure(text, &TEXT, None)[0] + 19.0;
         let area = self.place(w);
         let mark = [area[0], area[1] + 6.0, 13.0, 13.0];
@@ -333,14 +344,71 @@ impl Flow {
         }
     }
 
+    pub fn note(&mut self, ui: &mut Ui, text: &str) {
+        self.label(ui, text, &TEXT);
+    }
+
+    /// Заголовок и клавиша справа от него
+    pub fn title(&mut self, ui: &mut Ui, title: &str, key: &str) {
+        ui.text([self.left, self.y], title, &Font { weight: 700, ..TEXT });
+        let small = Font { size: 12.0, color: DIM, ..TEXT };
+        ui.label([self.left, self.y, WIDTH - 24.0, 20.0], key, &small, To::Right);
+        self.y += 26.0;
+    }
+
     /// Сведения на светлой подложке
-    fn info(&mut self, ui: &mut Ui, text: &str) {
+    pub fn info(&mut self, ui: &mut Ui, text: &str) {
         let f = Font { line: 1.45, mono: true, ..font(12.0, 400, INK, &[]) };
         let wide = WIDTH - 24.0;
         let h = ui.measure(text, &f, Some(wide - 16.0))[1];
         ui.rect([self.left, self.y, wide, h + 12.0], &Look::fill(rgba(0xff_ffff, 0.06)).round(6.0));
         ui.block([self.left + 8.0, self.y + 6.0], text, &f, wide - 16.0);
         (self.x, self.y) = (self.left, self.y + h + 18.0);
+    }
+}
+
+/// Клип, лицо, пауза, кадр и скорость коровы — только на этом экране. `studio` — просмотрщик: сервера у него нет
+pub(crate) fn cow_controls(ui: &mut Ui, f: &mut Flow, cow: &mut Puppet, now: f64, studio: bool) {
+    f.note(ui, "Клип:");
+    let mut clips = vec!["как у всех"];
+    clips.extend(CowAnimation::ALL.map(CowAnimation::name));
+    let from = usize::from(studio);
+    let was = cow.studio.anim.map_or(0, |a| a as usize + 1);
+    let mut at = was.saturating_sub(from);
+    f.list(ui, "клип коровы", &clips[from..], &mut at);
+    if at + from != was {
+        cow.studio.speed = 1.0;
+        cow.try_on((at + from).checked_sub(1).map(|n| CowAnimation::ALL[n]), now);
+    }
+    f.note(ui, "Лицо:");
+    let mut faces = vec!["как в клипе"];
+    faces.extend(Expression::ALL.map(Expression::name));
+    let mut face = cow.studio.face.map_or(0, |e| e as usize + 1);
+    f.list(ui, "лицо коровы", &faces, &mut face);
+    cow.studio.face = face.checked_sub(1).map(|n| Expression::ALL[n]);
+    f.line();
+    let mut step = 0;
+    if f.button(ui, "◀ кадр", true) {
+        step = -1;
+    }
+    let mine = cow.studio.anim.is_some();
+    let stopped = mine && cow.studio.speed == 0.0;
+    if f.button(ui, if stopped { "идёт" } else { "пауза" }, true) {
+        if !mine {
+            cow.frame_step(0, now);
+        }
+        cow.studio.speed = if stopped { 1.0 } else { 0.0 };
+    }
+    if f.button(ui, "кадр ▶", true) {
+        step = 1;
+    }
+    if step != 0 {
+        cow.frame_step(step, now);
+    }
+    for (name, k) in [("×¼", 0.25), ("×½", 0.5), ("×1", 1.0), ("×2", 2.0)] {
+        if f.button(ui, name, mine) {
+            cow.studio.speed = k;
+        }
     }
 }
 
@@ -382,15 +450,8 @@ impl Panel {
         ui.keep_height(name, end);
     }
 
-    fn head(ui: &mut Ui, f: &mut Flow, title: &str, key: &str) {
-        ui.text([f.left, f.y], title, &Font { weight: 700, ..TEXT });
-        let small = Font { size: 12.0, color: DIM, ..TEXT };
-        ui.label([f.left, f.y, WIDTH - 24.0, 20.0], key, &small, To::Right);
-        f.y += 26.0;
-    }
-
     fn foes(&mut self, ui: &mut Ui, s: &mut Session, binds: &Binds, f: &mut Flow) {
-        Self::head(ui, f, "Противники", &binds.text("{mobs}"));
+        f.title(ui, "Противники", &binds.text("{mobs}"));
         for kind in FOES {
             if f.button(ui, kind.species(false).name, s.host) {
                 s.send(FromClient::EnemyDebug { open: true, aggressive: None, spawn: Some(kind) });
@@ -422,7 +483,7 @@ impl Panel {
     }
 
     fn flock(&mut self, ui: &mut Ui, s: &mut Session, binds: &Binds, f: &mut Flow) {
-        Self::head(ui, f, "Овцы — отладка", &binds.text("{mobs} — закрыть"));
+        f.title(ui, "Животные — отладка", &binds.text("{mobs} — закрыть"));
         f.label(ui, "Овца:", &TEXT);
         if f.button(ui, "под прицелом", true) && s.aimed_beast().is_some() {
             self.id = s.aimed_beast();
@@ -441,9 +502,29 @@ impl Panel {
             self.id = near.get(next as usize).copied().or(self.id);
         }
         f.line();
-        let info = self.id.and_then(|id| s.herd.list.get(&id).map(|b| about(id, b, s.player.pos)));
+        let info = self.id.and_then(|id| s.herd.list.get(&id).map(|b| about(id, b, s.herd.clock, s.player.pos)));
         f.info(ui, info.as_deref().unwrap_or("Овца не выбрана (или ушла)."));
         let picked = self.id.filter(|id| s.herd.list.contains_key(id));
+        let clock = s.herd.clock;
+        if let Some((id, cow)) = picked.and_then(|id| Some((id, s.herd.list.get_mut(&id)?.cow.as_mut()?))) {
+            let mut order = None;
+            cow_controls(ui, f, cow, clock, false);
+            f.line();
+            f.note(ui, "У всех (хост):");
+            for name in ["Eat_Loop", "LieDown", "Moo", "Curious", "Hurt", "Run"] {
+                if f.button(ui, name, s.host) {
+                    order = Some(format!("/sheepstate {id} {name}"));
+                }
+            }
+            f.line();
+            self.boxes ^= f.tick(ui, "Хитбокс", self.boxes, true);
+            self.bones ^= f.tick(ui, "Скелет", self.bones, true);
+            f.line();
+            if let Some(order) = order {
+                s.command(&order);
+            }
+            return;
+        }
         f.label(ui, "Состояние:", &TEXT);
         f.list(ui, "состояние", &State::ALL.map(State::name), &mut self.state);
         if f.button(ui, "включить", true)
@@ -494,6 +575,20 @@ impl Panel {
         if !self.open {
             return;
         }
+        if let Some((b, cow)) = self.id.and_then(|id| s.herd.list.get(&id)).and_then(|b| Some((b, b.cow.as_ref()?))) {
+            let place = cow::place(at(b.at), b.yaw, grown(b.young));
+            if self.bones {
+                for (a, b) in cow.sticks() {
+                    line(place.transform_point3(a).to_array(), place.transform_point3(b).to_array(), hex(0x43_ffa5));
+                }
+            }
+            if self.boxes {
+                let turn = DAffine3::from_rotation_translation(DQuat::from_rotation_y(b.yaw), at(b.at));
+                for (a, b) in edges(b.hitbox()) {
+                    line(turn.transform_point3(a).to_array(), turn.transform_point3(b).to_array(), hex(0xff_6843));
+                }
+            }
+        }
         for m in s.foes.list.values() {
             let Point { x, y, z } = m.at;
             let (h, r) = m.size();
@@ -537,7 +632,18 @@ impl Panel {
     }
 }
 
-fn about(id: i32, b: &Beast, me: Point) -> String {
+/// Рёбра коробки
+pub fn edges(b: Hitbox) -> impl Iterator<Item = (DVec3, DVec3)> {
+    let corner = move |k: usize| DVec3::new(b.x[k & 1], b.y[k >> 1 & 1], b.z[k >> 2]);
+    let ends = (0..8usize).flat_map(|k| (0..3).filter(move |a| k >> a & 1 == 0).map(move |a| (k, k | 1 << a)));
+    ends.map(move |(a, b)| (corner(a), corner(b)))
+}
+
+fn about(id: i32, b: &Beast, now: f64, me: Point) -> String {
+    if let Some(cow) = &b.cow {
+        let state = if b.died.is_some() { "погибла" } else { State::ALL[b.state].name() };
+        return format!("№ {id} · корова · {:.1} бл. от вас · {state}\n{}", b.at.distance(me), cow.about(now));
+    }
     let g = &b.seg;
     let own = b.forced.map_or(String::new(), |(c, _)| format!(" · клип у вас: {}", CLIPS.list[c as usize].name));
     let path = if g.speed > 0.0 { format!("к ({:.1}, {:.1}), {} бл/с", g.tx, g.tz, g.speed) } else { "стоит".into() };
@@ -547,7 +653,7 @@ fn about(id: i32, b: &Beast, me: Point) -> String {
         b.at.distance(me),
         if b.died.is_some() { " · погибла" } else { "" },
         State::ALL[b.state].name(),
-        playing(id, b).split(" · ").nth(1).unwrap_or("—"),
+        playing(id, b, now).split(" · ").nth(1).unwrap_or("—"),
         CLIPS.list[b.clip as usize].name,
         b.shown.name(),
         b.face.name(),

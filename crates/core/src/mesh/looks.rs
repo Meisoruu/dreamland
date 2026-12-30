@@ -123,7 +123,7 @@ fn build() -> Looks {
 }
 
 /// Из чего мир сложен сам. Доски, кирпич, брёвна и стекло остаются с ровными краями
-const NATURAL: [Id; 29] = [
+const NATURAL: [Id; 30] = [
     GRASS,
     DIRT,
     ROOTED_DIRT,
@@ -153,6 +153,7 @@ const NATURAL: [Id; 29] = [
     IRON_ORE,
     GOLD_ORE,
     ABYSS_ORE,
+    DIAMOND_ORE,
 ];
 
 const PEBBLES: [&[[u8; 6]]; 3] = [

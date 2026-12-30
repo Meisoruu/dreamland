@@ -188,6 +188,8 @@ pub struct Drawer {
     hand: Cast,
     /// Фигурка в окне инвентаря
     portrait: Cast,
+    /// Просмотрщик: корова и отметки поверх неё
+    studio: [Cast; 2],
     lines: Vec<LinePoint>,
     heavens: Heavens,
     /// Накопленная фаза листвы: ветер меняется — она не прыгает
@@ -227,6 +229,7 @@ impl Drawer {
             cast: Cast::default(),
             hand: Cast::default(),
             portrait: Cast::default(),
+            studio: Default::default(),
             lines: Vec::new(),
             heavens: Heavens::default(),
             sway: 0.0,
@@ -241,6 +244,11 @@ impl Drawer {
         if let Some(s) = &mut shell.session {
             s.world.forget_models();
         }
+    }
+
+    /// Сценка без руки перед глазами
+    pub fn hide_hand(&mut self) {
+        self.hand.clear();
     }
 
     pub fn chunks(&self) -> usize {
@@ -281,7 +289,12 @@ impl Drawer {
         self.cast.clear();
         self.hand.clear();
         self.portrait.clear();
+        self.studio.iter_mut().for_each(Cast::clear);
         self.lines.clear();
+        if let Some(st) = &shell.studio {
+            let [cow, marks] = &mut self.studio;
+            self.props.studio(st, cow, marks);
+        }
         let settings = &shell.memory.settings;
         let quality = quality(shell.graphics.level(settings.graphics));
         let dots = shell.ui.scale;
@@ -408,6 +421,10 @@ impl Drawer {
         if let Some(p) = shell.pack.portrait.as_ref().filter(|_| !self.portrait.is_empty()) {
             let [_, _, w, h] = p.area;
             close.push(Close { cast: &self.portrait, view: close_up(pack::FOV, w / h), area: Some(p.area), over: p.over });
+        }
+        if let Some(st) = &shell.studio {
+            let list = self.studio.iter().filter(|c| !c.is_empty());
+            close.extend(list.map(|cast| Close { cast, view: st.view(), area: Some(st.area), over: st.over }));
         }
         let mut frame = Frame {
             view,

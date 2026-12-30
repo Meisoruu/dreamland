@@ -314,6 +314,7 @@ pub const FLY_AGARIC: Id = 307;
 pub const LILY_PAD: Id = 308;
 pub const POT_5: Id = 309;
 pub const POT_6: Id = 310;
+pub const DIAMOND_ORE: Id = 311;
 
 /// Плитки атласа
 pub mod tile {
@@ -572,10 +573,11 @@ pub mod tile {
     pub const GRAVEL_CURVE_4: u16 = 252;
     pub const GRAVEL_CURVE_8: u16 = 253;
     pub const GRAVEL_CURVE_5: u16 = 254;
+    pub const DIAMOND_ORE: u16 = 255;
 }
 
 /// Имена плиток по порядку номеров
-pub const TILE_NAMES: [&str; 255] = [
+pub const TILE_NAMES: [&str; 256] = [
     "grass_top",
     "grass_side",
     "dirt",
@@ -831,4 +833,5 @@ pub const TILE_NAMES: [&str; 255] = [
     "gravel_curve_4",
     "gravel_curve_8",
     "gravel_curve_5",
+    "diamond_ore",
 ];

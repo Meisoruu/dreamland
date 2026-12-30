@@ -1,5 +1,26 @@
 [
   {
+    "version": "2.1.0",
+    "en": [
+      "Diamond ore, deep underground, and five diamond tools: pickaxe, axe, shovel, sword and hoe. They last three times as long as stone ones.",
+      "Old worlds get diamonds too, in places where nobody has dug yet. Everything you have dug or built stays as it was.",
+      "Eating, drinking and filling a bottle are now animated in your hands: the other hand opens the bottle, the water moves with the camera, food gets smaller with every bite.",
+      "The cow is completely new, with its own animations and facial expressions: it grazes, licks itself, gets scared and lies down to sleep.",
+      "In new worlds magma rock is much rarer and only appears next to lava.",
+      "Online, everyone needs 2.1.0: versions 2.0.0 and older and phones cannot join it. To play from a phone, keep 1.23.1 or 2.0.0.",
+      "Not tested on AMD cards yet: if something goes wrong, press \"Скопировать лог\" (copy log) and send it to the author."
+    ],
+    "ru": [
+      "Алмазная руда глубоко под землёй и пять алмазных инструментов: кирка, топор, лопата, меч и мотыга. Они служат втрое дольше каменных.",
+      "В старых мирах алмазы тоже появятся — там, где под землёй ещё не копали. Всё, что вы вырыли и построили, останется как было.",
+      "Еда, питьё и набор воды теперь видны в руках: бутылку открывает вторая рука, вода движется вслед за камерой, еда уменьшается с каждым укусом.",
+      "Корова полностью новая, со своими движениями и мимикой: щиплет траву, облизывается, пугается и ложится спать.",
+      "В новых мирах магмовой породы намного меньше, и встречается она только рядом с лавой.",
+      "Для игры по сети у всех должна быть 2.1.0: версии 2.0.0 и старше, а также телефоны к ней не подключаются. Чтобы играть с телефона, оставьте 1.23.1 или 2.0.0.",
+      "На картах AMD игра ещё не проверена: если что-то не так, нажмите «Скопировать лог» и пришлите его автору."
+    ]
+  },
+  {
     "version": "2.0.0",
     "en": [
       "The game has been rewritten in Rust. It is a regular Windows program now, with no browser inside, and it runs much faster: about 280 FPS instead of 113 on an RTX 3050.",

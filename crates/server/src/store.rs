@@ -11,7 +11,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use dreamland_core::blocks::shapes::{Blocks, World};
-use dreamland_core::blocks::{AIR, BEDROCK, CAMPFIRE, CAMPFIRE_LIT, Id, tables};
+use dreamland_core::blocks::{AIR, BEDROCK, CAMPFIRE, CAMPFIRE_LIT, DIAMOND_ORE, Id, tables};
 use dreamland_core::config::{CHUNK, DAY_LENGTH, HEIGHT, WORLD_LIMIT};
 use dreamland_core::hash::{FastBuild, FastMap, FastSet};
 use dreamland_core::js;
@@ -19,6 +19,7 @@ use dreamland_core::math::{Point, cents, round};
 use dreamland_core::mobs::enemies::Difficulty;
 use dreamland_core::protocol::{clean_nick, parse_json};
 use dreamland_core::sky::clouds::Sky;
+use dreamland_core::world::caves::{diamond_top, late_diamonds};
 use dreamland_core::world::generator::{Chunk, Features, Generator, Spawn};
 use dreamland_core::world::{Blocks as Cells, block_index};
 use indexmap::{IndexMap, IndexSet};
@@ -35,6 +36,11 @@ const CACHE: usize = 1024;
 /// Предел изменённых блоков в мире
 pub const MAX_MODS: usize = 2_000_000;
 const MAX_PLAYERS: usize = 1000;
+/// Поле level.json: чанки прежнего мира, где алмазов не будет
+const OPENED: &str = "opened";
+/// Насколько выше алмазов и в стороны от раскопанного мог видеть игрок
+const SEEN_UP: i32 = 4;
+const SEEN_AROUND: i32 = 6;
 const MAX_HP: i32 = 20;
 
 type Region = (i32, i32);
@@ -174,6 +180,9 @@ pub struct WorldStore {
     max_mods: usize,
     pub generator: Generator,
     pub spawn: Spawn,
+    /// Прежний мир: алмазы кладёт сервер, а клиент узнаёт о них как об изменениях. Здесь чанки, где под землёй уже
+    /// бывали: в них всё остаётся как было
+    late: Option<FastSet<(i32, i32)>>,
     cache: RefCell<Cache>,
     mods: FastMap<(i32, i32), Mods>,
     mod_count: usize,
@@ -296,6 +305,7 @@ impl WorldStore {
             max_mods,
             generator: Generator::new(0, Features::NEW),
             spawn: Spawn::default(),
+            late: None,
             cache: RefCell::default(),
             mods: FastMap::default(),
             mod_count: 0,
@@ -524,11 +534,18 @@ impl WorldStore {
         let features = Features {
             land,
             trees: !self.loaded || get("trees") == 2,
-            version: if self.loaded { js::int32(get("caves")).filter(|v| (2..=3).contains(v)).unwrap_or(1) as _ } else { 3 },
+            // В файле у новых миров «caves: 3, rich»: 2.0.0 знает только третьи пещеры, а незнакомые сделала бы первыми
+            version: match js::int32(get("caves")) {
+                _ if !self.loaded => 4,
+                Some(3 | 4) if get("rich") == &Value::Bool(true) => 4,
+                Some(v @ 2..=4) => v as _,
+                _ => 1,
+            },
             flora: land == 2 || get("flora") == &Value::Bool(true),
         };
         self.generator = Generator::new(seed, features);
         self.spawn = self.generator.spawn_point();
+        let known = level.get(OPENED).cloned();
         if self.loaded {
             if let Some(t) = get("time").as_f64() {
                 self.time = t % DAY_LENGTH;
@@ -553,6 +570,56 @@ impl WorldStore {
             }
         }
         self.level = level;
+        if features.version < 4 {
+            self.add_diamonds(known.as_ref());
+        }
+    }
+
+    /// Алмазы прежнего мира. Где бывали под землёй, решаем один раз, при первом открытии: потом игрок копает дальше,
+    /// и руда не должна исчезать у него на глазах
+    fn add_diamonds(&mut self, known: Option<&Value>) {
+        let saved = known.and_then(Value::as_array).map(|list| {
+            let two = |c: &Value| Some((js::int32(&c[0])?, js::int32(&c[1])?));
+            list.iter().filter_map(two).collect()
+        });
+        self.late = Some(saved.unwrap_or_else(|| {
+            let opened = self.opened();
+            let mut list: Vec<_> = opened.iter().copied().collect();
+            list.sort_unstable();
+            log::info!("В прежнем мире появятся алмазы; чанков, где под землёй уже бывали: {}", list.len());
+            self.level.insert(OPENED.into(), json!(list));
+            self.level_dirty = true;
+            opened
+        }));
+    }
+
+    /// Мир без добавленных алмазов — для сверки с прежней игрой
+    pub fn without_diamonds(&mut self) {
+        self.late = None;
+        self.level.remove(OPENED);
+        self.cache.take();
+    }
+
+    /// Чанки, где под землёй копали, строили или сейчас стоит игрок. Стены видно и сквозь край чанка
+    fn opened(&self) -> FastSet<(i32, i32)> {
+        let deep = diamond_top(&self.generator) + SEEN_UP;
+        let mut out = FastSet::default();
+        let mut close = |x: i32, z: i32, far: i32| {
+            for cz in (z - far) >> 4..=(z + far) >> 4 {
+                for cx in (x - far) >> 4..=(x + far) >> 4 {
+                    out.insert((cx, cz));
+                }
+            }
+        };
+        for (&(cx, cz), mods) in &self.mods {
+            for &i in mods.keys().filter(|&&i| i32::from(i >> 8) <= deep) {
+                close(cx * 16 + i32::from(i & 15), cz * 16 + i32::from(i >> 4 & 15), SEEN_AROUND);
+            }
+        }
+        for at in self.players.values().map(|p| p.at).filter(|at| at.y <= f64::from(deep)) {
+            close(at.x.floor() as i32, at.z.floor() as i32, 16);
+        }
+        out
     }
 
     pub fn seed(&self) -> i32 {
@@ -568,7 +635,11 @@ impl WorldStore {
             *used = now;
             return chunk.clone();
         }
-        let chunk = Rc::new(self.generator.generate_chunk(cx, cz));
+        let mut chunk = self.generator.generate_chunk(cx, cz);
+        if self.late.as_ref().is_some_and(|opened| !opened.contains(&(cx, cz))) {
+            late_diamonds(&self.generator, &mut chunk.data, cx, cz);
+        }
+        let chunk = Rc::new(chunk);
         cache.map.insert((cx, cz), (chunk.clone(), now));
         if cache.map.len() > CACHE
             && let Some(old) = cache.map.iter().min_by_key(|(_, v)| v.1).map(|(&k, _)| k)
@@ -594,9 +665,22 @@ impl WorldStore {
         self.is_chunk_loaded(cx, cz).then(|| self.chunk_now(cx, cz))
     }
 
-    /// Изменения чанка для игрока
-    pub fn chunk_mods(&self, cx: i32, cz: i32) -> impl Iterator<Item = (u16, Id)> + '_ {
-        self.mods.get(&(cx, cz)).into_iter().flatten().map(|(&i, &id)| (i, id))
+    /// Изменения чанка для игрока: чем он отличается от созданного клиентом
+    pub fn chunk_mods(&self, cx: i32, cz: i32) -> Vec<(u16, Id)> {
+        let mods = self.mods.get(&(cx, cz));
+        let mut out = Vec::new();
+        if self.late.is_some() {
+            let end = block_index(0, diamond_top(&self.generator) + 1, 0);
+            let ore = self.chunk(cx, cz).data[..end]
+                .iter()
+                .enumerate()
+                .filter(|&(_, &id)| id == DIAMOND_ORE)
+                .map(|(i, _)| i as u16)
+                .collect::<Vec<_>>();
+            out.extend(ore.into_iter().filter(|i| mods.is_none_or(|m| !m.contains_key(i))).map(|i| (i, DIAMOND_ORE)));
+        }
+        out.extend(mods.into_iter().flatten().map(|(&i, &id)| (i, id)));
+        out
     }
 
     pub fn mod_count(&self) -> usize {
@@ -718,7 +802,10 @@ impl WorldStore {
         put("seed", self.level.get("seed").cloned().unwrap_or(json!(self.seed())));
         put("land", json!(f.land));
         put("trees", json!(if f.trees { 2 } else { 1 }));
-        put("caves", json!(f.version));
+        put("caves", json!(f.version.min(3)));
+        if f.version > 3 {
+            put("rich", json!(true));
+        }
         put("flora", json!(f.flora));
         put("time", js::num(round(self.time * 10.0) / 10.0));
         put("day", json!(self.day));

@@ -98,10 +98,15 @@ impl Link {
 
     /// Чужой мир. Ответ — новостью: [`News::Welcome`] или [`News::Refused`]
     pub fn net(address: Address, nick: &str, resume: Option<String>) -> Self {
+        Self::dial(address, nick, resume, None)
+    }
+
+    /// То же с пропуском хозяина: команды хозяина действуют и по сети
+    pub fn dial(address: Address, nick: &str, resume: Option<String>, token: Option<String>) -> Self {
         let (say, words) = unbounded_channel();
         let (tell, news) = channel();
         let state = Arc::<State>::default();
-        let wire = Wire { address, nick: nick.into(), resume, tell, state: state.clone() };
+        let wire = Wire { address, nick: nick.into(), resume, token, tell, state: state.clone() };
         let thread = thread::Builder::new()
             .name("связь".into())
             .spawn(move || match tokio::runtime::Builder::new_current_thread().enable_all().build() {
@@ -186,6 +191,7 @@ struct Wire {
     address: Address,
     nick: String,
     resume: Option<String>,
+    token: Option<String>,
     tell: Sender<News>,
     state: Arc<State>,
 }
@@ -289,7 +295,7 @@ impl Wire {
                 if self.address.host.contains(':') { format!("[{}]", self.address.host) } else { self.address.host.clone() };
             let url = format!("ws://{host}:{}/", self.address.port);
             let (mut socket, _) = client_async(url, stream).await.map_err(|_| failed())?;
-            let first = hello(&self.nick, self.resume.clone(), None).to_json().to_string();
+            let first = hello(&self.nick, self.resume.clone(), self.token.clone()).to_json().to_string();
             socket.send(Message::text(first)).await.map_err(|_| failed())?;
             loop {
                 match socket.next().await {

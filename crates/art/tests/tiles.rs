@@ -24,7 +24,8 @@ fn tiles_match() {
         }
     }
     assert!(wrong.is_empty(), "не совпали {}: {wrong:?}", wrong.len());
-    assert_eq!(hex(&all), "28a791ee5a65e7c88699f479aa2d851746970deab4f5caaea11e32dc953eb7f1");
+    let known = list.lines().count() * TILE_BYTES; // дальше — новые плитки, которых в прежней игре нет
+    assert_eq!(hex(&all[..known]), "28a791ee5a65e7c88699f479aa2d851746970deab4f5caaea11e32dc953eb7f1");
 }
 
 #[test]

@@ -5,6 +5,7 @@
 //!   --window 1280x800       размер окна; --full — во весь экран
 //!   --check                 сразу начать проверку FPS, отчёт — в вывод, потом закрыться
 //!   --play записка.txt      игра без окна, снимки — рядом с запиской (см. play.rs); --software — программная карта
+//!   --cow [папка]           просмотрщик коровы: клипы, лица, скелет; в папке — Cow.blend и GIF автора для сравнения
 //!   --cards                 видеокарты через оба интерфейса
 //!   --lose, --quit <с>      нарочно терять видеокарту, закрыться через столько секунд
 //!   --fall <с>              нарочно упасть, как падают драйверы
@@ -26,6 +27,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use dreamland_client::shell::Shell;
+use dreamland_client::studio::Studio;
 use dreamland_core::{base64, skin};
 use dreamland_render::gpu::{self, Api, Kind};
 use dreamland_server::lock;
@@ -99,6 +101,11 @@ fn run() -> Result<(), String> {
     if note.is_some() && std::env::var_os("KUBOMIR_DATA_DIR").is_none() {
         return Err("игре по записке нужна своя папка данных: KUBOMIR_DATA_DIR".into());
     }
+    let cow = args.rest.iter().position(|a| a == "--cow").map(|i| {
+        args.rest.remove(i);
+        let given = (i < args.rest.len() && !args.rest[i].starts_with("--")).then(|| PathBuf::from(args.rest.remove(i)));
+        given.or_else(|| std::env::var_os("COW_SOURCE").map(PathBuf::from))
+    });
     let data = data_folder()?;
     std::fs::create_dir_all(&data).map_err(|e| format!("папка данных {} недоступна: {e}", data.display()))?;
     let class = window_class(&data);
@@ -123,6 +130,9 @@ fn run() -> Result<(), String> {
     let bind = std::env::var("KUBOMIR_BIND").ok().and_then(|v| v.parse().ok()).unwrap_or(Ipv4Addr::UNSPECIFIED);
     let mut shell = Shell::new(&data, std::env::var("KUBOMIR_NICK").ok(), system::work_in_background, bind);
     shell.skin = own_skin(&data);
+    if let Some(folder) = cow {
+        shell.studio = Some(Studio::new(folder));
+    }
     if crashed {
         shell.mourn();
     }

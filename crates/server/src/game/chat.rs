@@ -103,6 +103,7 @@ impl Game {
             "thirst" => self.set_thirst(id, all),
             "locate" => self.locate(id, all.trim_matches(js::is_space)),
             "sheep" if few(1) => self.spawn_sheep(id, first),
+            "cow" if few(1) => self.spawn_cows(id, first),
             "face" if few(2) => self.sheep_face(id, first, second),
             "sheepstate" if few(2) => self.sheep_state(id, first, second),
             _ => return false,
@@ -369,6 +370,32 @@ impl Game {
         );
     }
 
+    fn spawn_cows(&mut self, id: i32, arg: Option<&str>) {
+        if !self.host_only(id, "Ставить коров может только хост.") {
+            return;
+        }
+        let n = arg.map_or(1.0, js::parse);
+        if n.fract() != 0.0 || !(1.0..=8.0).contains(&n) {
+            return self.say(id, "Коровы: /cow [сколько, 1–8] — рядом с вами.");
+        }
+        let s = self.who(id);
+        let (x, z) = (s.at.x - sin(s.yaw) * 4.0, s.at.z - cos(s.yaw) * 4.0);
+        let made = self.flock.spawn_herd(&self.land.world, x, z, n as usize);
+        for &cow in &made {
+            if let Some(a) = self.flock.get_mut(cow) {
+                a.body.kind = 1;
+            }
+        }
+        self.say(
+            id,
+            if made.is_empty() {
+                "Здесь коровам негде встать (нужна ровная земля) или в мире уже слишком много животных.".into()
+            } else {
+                format!("Появилось коров: {}.", made.len())
+            },
+        );
+    }
+
     fn near_sheep(&mut self, id: i32) -> Option<i32> {
         let at: Point = self.who(id).at;
         let found = self.flock.nearest(at, 16.0).map(crate::sheep::Animal::id);
@@ -429,7 +456,8 @@ impl Game {
         if !self.flock.set_state(sheep, &name, Some(&from), &mut self.random) {
             return self.say(id, format!("Нет состояния «{name}». Имена: {names}."));
         }
-        self.say(id, format!("Овца {sheep}: состояние «{name}»."));
+        let who = if self.flock.get(sheep).is_some_and(|a| a.body.cow.is_some()) { "Корова" } else { "Овца" };
+        self.say(id, format!("{who} {sheep}: состояние «{name}»."));
     }
 
     // --- Скин ---

@@ -580,3 +580,77 @@ fn kicked_for_good() {
     );
     drop(fs::remove_dir_all(root));
 }
+
+/// Хозяин и гость смотрят на одних коров: те же клипы с того же мгновения, тот же кадр, то же место
+#[test]
+fn two_players_see_the_same_cows() {
+    let root = folder("cows");
+    let options = Options { token: Some("хозяин".into()), ..Options::default() };
+    let mut server = Server::start(Host::new(world(&root, true), options)).unwrap();
+    server.listen(Open { host: std::net::Ipv4Addr::LOCALHOST, port: 0, name: None }).unwrap();
+    let port = server.port().unwrap();
+    let mut host = Robot::enter(Link::dial(address(port), "Робот", None, Some("хозяин".into())), false);
+    host.s.command("/time день");
+    host.wait(1.1);
+    let cows = |s: &Session| s.herd.list.iter().filter(|(_, b)| b.cow.is_some()).map(|(&id, _)| id).collect::<Vec<_>>();
+    let wild = cows(&host.s);
+    // Не на всяком месте корове есть где встать — тогда смотрим в другую сторону
+    for _ in 0..6 {
+        host.s.command("/cow 3");
+        host.wait(1.1);
+        if cows(&host.s).len() >= wild.len() + 2 {
+            break;
+        }
+        host.s.player.yaw += 1.0;
+        host.wait(0.3);
+    }
+    let mut guest = Robot::enter(Link::net(address(port), "Гость", None), false);
+    // Пока гость входил, игра хозяина стояла: отставшие часы она подводит плавно, но подводит обязательно
+    let end = Instant::now() + Duration::from_secs(40);
+    while (guest.s.clock() - host.s.clock()).abs() > 0.05 {
+        assert!(Instant::now() < end, "часы не сошлись: {} и {}", host.s.clock(), guest.s.clock());
+        host.tick();
+        guest.tick();
+    }
+    let mut herd: Vec<i32> = cows(&host.s).into_iter().filter(|id| !wild.contains(id)).collect();
+    herd.sort_unstable();
+    assert!(herd.len() >= 2, "коров {}: {:?}", herd.len(), host.lines());
+
+    // Разница бывает одна: новость к одному из них ещё в пути. Она редкая и сразу проходит
+    let (mut looked, mut late, mut clips) = (0, 0, std::collections::HashSet::new());
+    let mut apart: std::collections::HashMap<i32, Instant> = std::collections::HashMap::new();
+    let end = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < end {
+        host.tick();
+        guest.tick();
+        let clock = host.s.clock();
+        assert!((guest.s.clock() - clock).abs() < 0.25, "часы разошлись: {clock} и {}", guest.s.clock());
+        for &id in &herd {
+            let (a, b) = (&host.s.herd.list[&id], &guest.s.herd.list[&id]);
+            let (mine, theirs) = (a.cow.as_ref().unwrap(), b.cow.as_ref().unwrap());
+            let same = (mine.sent(), mine.anim(), mine.frame(clock)) == (theirs.sent(), theirs.anim(), theirs.frame(clock));
+            looked += 1;
+            if same && a.at.distance(b.at) < 0.25 {
+                clips.insert(mine.anim());
+                apart.remove(&id);
+                continue;
+            }
+            late += 1;
+            let since = apart.entry(id).or_insert_with(Instant::now).elapsed();
+            assert!(
+                since < Duration::from_secs(1),
+                "корова {id} у игроков разная: {} {:?} и {} {:?}",
+                mine.about(clock),
+                a.at,
+                theirs.about(clock),
+                b.at
+            );
+        }
+    }
+    assert!(clips.len() >= 2, "коровы ничего не делали: {clips:?}");
+    assert!(late * 50 < looked, "по-разному {late} раз из {looked}");
+    println!("смотрели {looked} раз, новость ещё в пути — {late}, клипы {clips:?}");
+    drop((host, guest));
+    server.stop();
+    drop(fs::remove_dir_all(root));
+}

@@ -3,8 +3,8 @@
 use dreamland_core::blocks::home::DIR;
 use dreamland_core::blocks::shapes::{Blocks, ray_box};
 use dreamland_core::blocks::{
-    AIR, BEDROCK, CACTUS, CAMPFIRE, CAMPFIRE_LIT, CAMPFIRE_WET, FURNACE, Id, PLANKS, farm, is_lava, is_water, left_after,
-    plant_holds, roots, tables,
+    AIR, BEDROCK, CACTUS, CAMPFIRE, CAMPFIRE_LIT, CAMPFIRE_WET, FURNACE, Id, PLANKS, SPRING_WATER, farm, is_lava, is_water,
+    left_after, plant_holds, roots, tables,
 };
 use dreamland_core::config::{HEIGHT, REACH};
 use dreamland_core::items::inventory::Action;
@@ -448,6 +448,14 @@ impl Session {
         self.open(Window::Station(station, [t.x, t.y, t.z]));
     }
 
+    /// Бутылка дошла до воды: звук и брызги
+    pub(super) fn dip(&mut self) {
+        if let Some(w) = self.dip.take_if(|_| self.hand.table.dipped()) {
+            self.play("fill", 1.0);
+            self.splash(w, 6);
+        }
+    }
+
     fn splash(&mut self, w: Target, n: u32) {
         let c = middle([w.x, w.y, w.z]);
         self.puff(Kind::Drop, Point::new(c.x, c.y + 0.4, c.z), n);
@@ -457,9 +465,9 @@ impl Session {
     fn used(&mut self, act: Act) {
         match act {
             Act::Fill => {
-                self.play("fill", 1.0);
                 if let Some(w) = self.water {
-                    self.splash(w, 4);
+                    self.hand.table.fill(w.block != SPRING_WATER);
+                    self.dip = Some(w);
                 }
             }
             Act::Fuel => {

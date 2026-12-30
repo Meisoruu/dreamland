@@ -7,9 +7,9 @@ use dreamland_core::sky::Sky as Colors;
 use dreamland_core::sky::clouds::Sky;
 
 /// Откусить: первый раз, потом каждые столько секунд; доел
-const FIRST_BITE: f64 = 0.2;
-const BITE: f64 = 0.38;
-const MEAL: f64 = 1.35;
+pub const FIRST_BITE: f64 = 0.2;
+pub const BITE: f64 = 0.38;
+pub const MEAL: f64 = 1.35;
 
 /// Облачность и осадки по погоде 0…5
 const CLOUD: [f64; 6] = [0.0, 0.0, 0.65, 0.77, 0.89, 0.98];
@@ -98,6 +98,11 @@ impl Season {
     /// Держит еду у рта прямо сейчас
     pub fn eating(&self) -> Option<Item> {
         self.meal.filter(|m| !m.done).map(|m| m.item)
+    }
+
+    /// Что и сколько секунд ест
+    pub fn meal(&self) -> Option<(Item, f64)> {
+        self.meal.filter(|m| !m.done).map(|m| (m.item, m.t))
     }
 
     /// Каждый кадр; `food` — что ест, пока зажато взаимодействие

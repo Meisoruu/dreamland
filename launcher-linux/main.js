@@ -24,6 +24,9 @@ app.setPath('userData', path.join(root, 'window'));
 const primary = app.requestSingleInstanceLock();
 if (!primary) app.quit();
 
+// В Linux Chromium скачивает с Google словарь орфографии для каждого соединения, а нам он не нужен
+app.on('session-created', (s) => s.setSpellCheckerLanguages([]));
+
 protocol.registerSchemesAsPrivileged([{ scheme: 'launcher', privileges: { standard: true, supportFetchAPI: true } }]);
 
 const file = (...p) => path.join(root, ...p);

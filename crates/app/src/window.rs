@@ -1,6 +1,6 @@
 //! Окно игры: события Windows — в игру, кадры — на экран.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -12,10 +12,11 @@ use dreamland_client::world::most_chunks;
 use dreamland_render::gpu::{Api, Gpu, Kind};
 use dreamland_render::{Renderer, wgpu};
 use winit::application::ApplicationHandler;
-use winit::dpi::{LogicalSize, PhysicalSize};
+use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{DeviceEvent, DeviceId, ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
+#[cfg(windows)]
 use winit::platform::windows::{IconExtWindows, WindowAttributesExtWindows};
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::{CursorGrabMode, CursorIcon, Fullscreen, Icon, Window, WindowId};
@@ -47,6 +48,7 @@ const FIRST_HALF: &str = "check.txt";
 const PIPELINES: &str = "shaders";
 
 pub struct Options {
+    #[cfg_attr(not(windows), expect(dead_code, reason = "класс окна есть только в Windows"))]
     pub class: String,
     pub api: Api,
     /// Записать этот интерфейс в настройки, когда он покажет первый кадр
@@ -66,6 +68,8 @@ pub struct Options {
     pub fall: Option<f64>,
     /// Интерфейс не назван явно: не подключился один — берём другой
     pub free: bool,
+    /// Рисовать процессором: только для проверок там, где видеокарты нет
+    pub software: bool,
 }
 
 /// Всё, что пропадает вместе с видеокартой
@@ -77,8 +81,9 @@ struct Screen {
 }
 
 impl Screen {
-    fn new(window: &Arc<Window>, api: Api, card: Option<(u32, u32)>, radius: i32, pipelines: &Path) -> Result<Self, String> {
-        let (mut gpu, surface) = Gpu::new(api, Some(window.clone().into()), card, false)?;
+    fn new(window: &Arc<Window>, o: &Options, card: Option<(u32, u32)>, radius: i32) -> Result<Self, String> {
+        let (mut gpu, surface) = Gpu::new(o.api, Some(window.clone().into()), card, o.software)?;
+        let pipelines = &o.data.join(PIPELINES);
         gpu.load_cache(pipelines);
         let surface = surface.ok_or("нет окна")?;
         let size = window.inner_size();
@@ -164,6 +169,8 @@ struct Game {
     mods: [bool; 6],
     focused: bool,
     grabbed: bool,
+    /// Захваченный указатель всё равно ходит по окну (X11): вернуть его на место
+    loose: bool,
     cursor: Cursor,
     /// Где был курсор, пока его не спрятали
     at: Option<(f32, f32)>,
@@ -199,6 +206,7 @@ pub fn run(o: Options, marker: Marker, shell: Shell) -> Result<(), String> {
         mods: [false; 6],
         focused: true,
         grabbed: false,
+        loose: false,
         cursor: Cursor::Arrow,
         at: None,
         rate: Rate::default(),
@@ -244,6 +252,7 @@ impl Game {
         }
         if on {
             let locked = window.set_cursor_grab(CursorGrabMode::Locked);
+            self.loose = locked.is_err();
             if let Err(e) = locked.or_else(|_| window.set_cursor_grab(CursorGrabMode::Confined)) {
                 log::warn!("Мышь не захватилась: {e}");
                 return;
@@ -252,6 +261,9 @@ impl Game {
         } else {
             let _ = window.set_cursor_grab(CursorGrabMode::None);
             if let Some((x, y)) = self.at {
+                if self.loose {
+                    let _ = window.set_cursor_position(PhysicalPosition::new(x, y));
+                }
                 self.shell.moved(x, y);
             }
         }
@@ -279,11 +291,11 @@ impl Game {
         self.marker.set(api);
         self.shown = false;
         // Программы, которые встраиваются в чужие игры, умеют повесить подключение навсегда: так делал ReShade 4.9
-        let why =
-            format!("ошибка: {} не отвечает {} с, в следующий раз будет {}", api.name(), SILENCE.as_secs(), api.other().name());
+        let next = api.other().map_or(String::new(), |o| format!(", в следующий раз будет {}", o.name()));
+        let why = format!("ошибка: {} не отвечает {} с{next}", api.name(), SILENCE.as_secs());
         let hold = system::guard(SILENCE, why);
         let settings = &self.shell.memory.settings;
-        let made = Screen::new(window, api, settings.card, settings.radius, &self.o.data.join(PIPELINES));
+        let made = Screen::new(window, &self.o, settings.card, settings.radius);
         drop(hold);
         match made {
             Ok(screen) => {
@@ -293,14 +305,19 @@ impl Game {
                 self.screen = Some(screen);
                 self.about();
             }
-            Err(e) if std::mem::take(&mut self.o.free) => {
-                log::warn!("{} не подключился ({e}), пробую {}", api.name(), api.other().name());
-                (self.o.api, self.o.keep) = (api.other(), true);
-                self.open(events);
-            }
             Err(e) => {
-                let text = "Видеокарта не подключилась. Игре нужны DirectX 12 или Vulkan: обновите драйвер видеокарты с сайта \
-                            NVIDIA, AMD или Intel.";
+                if let Some(other) = api.other().filter(|_| std::mem::take(&mut self.o.free)) {
+                    log::warn!("{} не подключился ({e}), пробую {}", api.name(), other.name());
+                    (self.o.api, self.o.keep) = (other, true);
+                    return self.open(events);
+                }
+                let text = if cfg!(windows) {
+                    "Видеокарта не подключилась. Игре нужны DirectX 12 или Vulkan: обновите драйвер видеокарты с сайта \
+                     NVIDIA, AMD или Intel."
+                } else {
+                    "Видеокарта не подключилась. Игре нужен Vulkan: поставьте его драйвер. Для AMD и Intel это пакет \
+                     mesa-vulkan-drivers (в Arch — vulkan-radeon или vulkan-intel), для NVIDIA — драйвер NVIDIA."
+                };
                 self.finish(events, Err(format!("{text}\n\n{e}")));
             }
         }
@@ -441,7 +458,7 @@ impl Game {
         let (gpu, renderer) = (&screen.gpu, &mut screen.renderer);
         let stats = self.drawer.draw(gpu, renderer, &mut self.shell, &scene, size, |r, frame| r.draw(gpu, &target, size, frame));
         let painted = start.elapsed();
-        window.pre_present_notify();
+        // pre_present_notify не зовём: в Wayland он держит кадры на частоте экрана, а предел FPS у игры свой
         screen.gpu.queue.present(picture);
         if stale {
             screen.configure();
@@ -514,13 +531,10 @@ impl Game {
             println!("{report}");
             return self.finish(events, Ok(()));
         }
-        if self.o.second || !env!("CARGO_PKG_VERSION").contains('-') {
-            return;
-        }
         let api = self.o.api;
+        let Some(next) = api.other().filter(|_| !self.o.second && env!("CARGO_PKG_VERSION").contains('-')) else { return };
         let first = format!("{}|{}\n{report}", api.name(), self.shell.menu.result.fps.round());
         let written = std::fs::write(self.o.data.join(FIRST_HALF), first);
-        let next = api.other();
         let started = written
             .and_then(|()| std::env::current_exe())
             .and_then(|exe| std::process::Command::new(exe).args([format!("--{}", next.key()).as_str(), SECOND]).spawn());
@@ -618,6 +632,15 @@ impl Game {
     }
 }
 
+/// Значок окна; в Windows он лежит в самом exe
+#[cfg(target_os = "linux")]
+fn icon() -> Option<Icon> {
+    let mut reader = png::Decoder::new(std::io::Cursor::new(include_bytes!("../icon.png"))).read_info().ok()?;
+    let mut pixels = vec![0; reader.output_buffer_size()?];
+    let info = reader.next_frame(&mut pixels).ok()?;
+    Icon::from_rgba(pixels, info.width, info.height).ok()
+}
+
 impl ApplicationHandler for Game {
     fn resumed(&mut self, events: &ActiveEventLoop) {
         if self.window.is_some() {
@@ -626,11 +649,21 @@ impl ApplicationHandler for Game {
         let mut look = Window::default_attributes()
             .with_title("dreamland")
             .with_visible(false)
-            .with_window_icon(Icon::from_resource(1, None).ok())
-            .with_taskbar_icon(Icon::from_resource(1, None).ok())
-            .with_class_name(self.o.class.clone())
             .with_inner_size(LogicalSize::new(1280, 800))
             .with_min_inner_size(LogicalSize::new(800, 500));
+        #[cfg(windows)]
+        {
+            look = look
+                .with_window_icon(Icon::from_resource(1, None).ok())
+                .with_taskbar_icon(Icon::from_resource(1, None).ok())
+                .with_class_name(self.o.class.clone());
+        }
+        #[cfg(target_os = "linux")]
+        {
+            use winit::platform::wayland::WindowAttributesExtWayland;
+            // По этому имени рабочий стол находит ярлык; X11 берёт его из того же места
+            look = look.with_name("dreamland", "dreamland").with_window_icon(icon());
+        }
         if let Some((w, h)) = self.o.size {
             look = look.with_inner_size(PhysicalSize::new(w, h));
         }

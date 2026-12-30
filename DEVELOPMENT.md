@@ -1,10 +1,12 @@
 # dreamland: исходный код
 
-Воксельная игра для Windows на Rust. Картинку рисует видеокарта через Vulkan или DirectX 12 (библиотека `wgpu`), меню и инвентарь тоже рисует сама игра. Браузера внутри нет.
+Воксельная игра для Windows и Linux на Rust. Картинку рисует видеокарта через Vulkan, в Windows — ещё и через DirectX 12 (библиотека `wgpu`), меню и инвентарь тоже рисует сама игра. Браузера внутри нет.
 
 До версии 1.23.1 игра была на JavaScript (Electron и three.js). Начиная с 2.0.0 она написана заново: миры, настройки и сообщения между игроками те же, поэтому старые миры открываются, а по сети версия 2.0.0 играет вместе с 1.23.0 и 1.23.1.
 
 ## Собрать и запустить
+
+### Windows
 
 1. Поставьте [Rust](https://rustup.rs). Нужная версия указана в `rust-toolchain.toml` и скачается сама.
 2. Поставьте Visual Studio 2022 или Build Tools: «Разработка классических приложений на C++» и отдельный компонент «ATL для v143». Он нужен компилятору шейдеров DirectX.
@@ -24,6 +26,17 @@ $env:KUBOMIR_DATA_DIR = "$pwd\tmp\data"; cargo run --profile quick -p dreamland
 
 `quick` собирается быстрее и работает почти так же быстро, как `release`.
 
+### Linux
+
+Нужны [Rust](https://rustup.rs), clang, lld и заголовки ALSA. В Ubuntu и Debian:
+
+```sh
+sudo apt install build-essential clang lld pkg-config libasound2-dev
+cargo run --release -p dreamland
+```
+
+Для запуска нужна видеокарта с драйвером Vulkan. Миры и настройки лежат в `~/.local/share/dreamland`, другую папку задаёт та же `KUBOMIR_DATA_DIR`. Файл для раздачи собирайте в Ubuntu 22.04: собранный в более новой системе в старых не запустится.
+
 ## Проверить
 
 | Что | Команда |
@@ -37,7 +50,7 @@ $env:KUBOMIR_DATA_DIR = "$pwd\tmp\data"; cargo run --profile quick -p dreamland
 | Сколько стоит стадо коров серверу | `cargo run --profile quick -p dreamland-server --example herd` |
 | Скорость генерации и сборки чанка | `cargo run --release -p dreamland-core --example speed` |
 | Сервер без окна | `cargo run --release -p dreamland-server -- --world <папка мира> --port 25565` |
-| Exe для раздачи | `node tools/release.mjs` → `dist\dreamland-<версия>-portable.exe` |
+| Файл для раздачи | `node tools/release.mjs` → в Windows `dist\dreamland-<версия>-portable.exe`, в Linux `dist/dreamland-<версия>-linux-x64` |
 
 Проверки сверяют новую игру с прежней: генерацию мира, свет и модель каждого чанка, движение, предметы, животных, врагов и разговоры с сервером. Эталоны лежат в `golden`. Снимают их скрипты `golden/*.mjs` из прежней игры; для этого в `reference` нужно положить её остальные папки — они есть в истории репозитория, в коммите `e2dba68c`.
 
@@ -54,12 +67,16 @@ $env:KUBOMIR_DATA_DIR = "$pwd\tmp\data"; cargo run --profile quick -p dreamland
 | `crates/app` | окно, журнал, запуск |
 | `crates/check` | сверка коровы с Blender |
 | `golden` | эталоны прежней игры и скрипты, которые их снимают |
+| `launcher-linux` | лаунчер для Linux |
 | `reference` | прежняя игра: клиент на JavaScript (по нему в мир заходят с телефона) и лаунчер |
 | `vendor` | пакет с компилятором шейдеров DirectX, исправлен: архив скачивается один раз |
 
 ## Лаунчер
 
-Лаунчер остался на Electron. Запуск из папки `reference`: `npm ci`, потом `npm run launcher`; сборка — `npm run dist:launcher`.
+Лаунчеры — на Electron, для каждой системы свой.
+
+- Windows: из папки `reference` — `npm ci`, потом `npm run launcher`; сборка — `npm run dist:launcher`.
+- Linux: свои файлы — в `launcher-linux`, рисунки и страница берутся из `reference/launcher`. Сборка в Linux (нужны Node.js, `unzip` и `squashfs-tools`): `node tools/launcher-linux.mjs` → `dist/dreamland-launcher-linux.AppImage`.
 
 ## Лицензия
 

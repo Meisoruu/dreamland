@@ -1,0 +1,10 @@
+#!/bin/sh
+# Запуск лаунчера из AppImage. Chromium держит страницы в песочнице через пространства имён; Ubuntu 24.04 и новее
+# запрещает их программам без установки, и лаунчер не открылся бы вовсе. Там запускаем без песочницы: страницы в нём
+# только свои, чужих сайтов он не открывает.
+here="$(dirname "$(readlink -f "$0")")"
+export APPDIR="${APPDIR:-$here}"
+if unshare --user --map-root-user true 2>/dev/null; then
+  exec "$here/dreamland-launcher" "$@"
+fi
+exec "$here/dreamland-launcher" --no-sandbox "$@"

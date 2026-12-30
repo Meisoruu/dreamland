@@ -5,7 +5,7 @@
 
 use dreamland_core::blocks::roots::{self, is_roots};
 use dreamland_core::blocks::shapes::Blocks;
-use dreamland_core::blocks::{AIR, BEDROCK, CACTUS, CAMPFIRE, CAMPFIRE_WET, Id, is_lava, left_after, placeable, tables};
+use dreamland_core::blocks::{AIR, BEDROCK, CACTUS, CAMPFIRE, CAMPFIRE_WET, Id, is_lava, left_after, logs, placeable, tables};
 use dreamland_core::items::inventory::From;
 use dreamland_core::items::{break_time, drops};
 use dreamland_core::math::Point;
@@ -53,7 +53,7 @@ impl Game {
 
     /// None — нельзя
     fn try_block(&mut self, id: i32, cell: Cell, was: Id, m: &Set) -> Option<()> {
-        let block = m.block.filter(|&b| b == AIR || placeable(b) || is_roots(b))?;
+        let block = m.block.filter(|&b| b == AIR || placeable(b) || is_roots(b) || logs::upright(b).is_some())?;
         let now = self.now();
         let s = self.who_mut(id);
         if !spend(&mut s.block_tokens, &mut s.last_block, BLOCK_RATE, now) || !s.reaches(cell) {

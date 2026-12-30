@@ -13,9 +13,8 @@ use dreamland_core::math::{Point, floor, round};
 use dreamland_core::protocol::Cell;
 use dreamland_core::protocol::from_client::{Start, UseAct};
 use dreamland_core::protocol::from_server::{Boil, FromServer, MAX_HP};
-use dreamland_core::survival::{
-    self, Boil as Heat, Effort, Needs, add_fuel, boil_state, bottle_from, held_long_enough, water_kind,
-};
+use dreamland_core::survival::fuel::Fuel;
+use dreamland_core::survival::{self, Boil as Heat, Effort, Needs, boil_state, bottle_from, held_long_enough, water_kind};
 use dreamland_core::world::biomes::BIOMES;
 use indexmap::IndexMap;
 
@@ -33,10 +32,15 @@ const DESERT_EVERY: f64 = 1.0;
 /// Начатое питьё без продолжения забывается, мс
 const USE_STALE: f64 = 3000.0;
 
-/// Горящие костры → когда погаснут, мс. Только в памяти: после перезапуска все костры не горят
+/// Раз в столько миллисекунд игрокам напоминают, сколько горят костры: их часы идут сами и могут отстать
+const BURN_EVERY: f64 = 5000.0;
+
+/// Горящие костры и их топливо. Только в памяти: после перезапуска все костры не горят
 #[derive(Default)]
 pub struct Fires {
-    pub list: IndexMap<Cell, f64>,
+    pub list: IndexMap<Cell, Fuel>,
+    /// Когда напомнить в следующий раз, мс
+    remind: f64,
     /// Залитые водой → когда просохнут
     damp: FastMap<Cell, f64>,
 }
@@ -182,13 +186,29 @@ impl Game {
 
     fn tick_fires(&mut self) {
         let now = self.now();
-        for (cell, until) in self.fires.list.clone() {
+        let remind = now >= self.fires.remind;
+        if remind {
+            self.fires.remind = now + BURN_EVERY;
+        }
+        for (cell, fuel) in self.fires.list.clone() {
             if self.block(cell) != CAMPFIRE_LIT {
                 self.fires.list.shift_remove(&cell);
-            } else if now >= until && self.put(cell, CAMPFIRE) {
+            } else if now >= fuel.until && self.put(cell, CAMPFIRE) {
                 self.fires.list.shift_remove(&cell);
                 self.around_cell(cell, FromServer::Block(cell, CAMPFIRE));
+            } else if remind {
+                self.around_cell(cell, FromServer::Burn(cell, fuel.burn(now)));
             }
+        }
+    }
+
+    /// Сколько горят костры чанка — тому, кто его загрузил
+    pub(super) fn show_fires(&mut self, id: i32, cx: i32, cz: i32) {
+        let now = self.now();
+        let here = |c: &Cell| (c[0] >> 4, c[2] >> 4) == (cx, cz);
+        let list: Vec<_> = self.fires.list.iter().filter(|(c, _)| here(c)).map(|(&c, f)| (c, f.burn(now))).collect();
+        for (cell, burn) in list {
+            self.send(id, FromServer::Burn(cell, burn));
         }
     }
 
@@ -325,7 +345,7 @@ impl Game {
             block = CAMPFIRE;
         }
         if block == CAMPFIRE_LIT {
-            let until = self.fires.list.get(&cell).copied().unwrap_or(0.0);
+            let until = self.fires.list.get(&cell).map_or(0.0, |f| f.until);
             if now + self.cfg.fire.max_burn * 1000.0 - now.max(until) < secs * 500.0 {
                 return;
             }
@@ -336,8 +356,10 @@ impl Game {
             self.fires.list.shift_remove(&cell);
             self.around_cell(cell, FromServer::Block(cell, CAMPFIRE_LIT));
         }
-        let until = self.fires.list.entry(cell).or_insert(0.0);
-        *until = add_fuel(*until, now, secs, &self.cfg);
+        let fuel = self.fires.list.entry(cell).or_default();
+        fuel.add(now, secs, &self.cfg);
+        let burn = fuel.burn(now);
+        self.around_cell(cell, FromServer::Burn(cell, burn));
         if self.survival() {
             self.who_mut(id).inv.take(From::Slot(slot), 1);
         }

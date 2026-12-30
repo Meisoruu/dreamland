@@ -494,7 +494,10 @@ impl<S: Sink> Job<'_, S> {
             }
             let (ring, front) = if low_top { (&face.low_ring, i) } else { (&face.ring, next) };
             let edge = base.filter(|_| f == 3).and_then(|base| c.ground_edge(i, b, base));
-            let (tile, turns) = edge.unwrap_or((t.tile_of[b as usize][face.tile], 0));
+            let (tile, turns) = edge.unwrap_or_else(|| {
+                let (part, turns) = face.lie(face.tile, t.lying[b as usize]);
+                (t.tile_of[b as usize][part], turns)
+            });
 
             let (mut ao, mut sky, mut block) = ([0; 4], [0; 4], [0; 4]);
             for k in 0..4 {

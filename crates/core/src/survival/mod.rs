@@ -3,6 +3,7 @@
 
 pub mod air;
 pub mod burning;
+pub mod fuel;
 
 use serde_json::{Value, json};
 

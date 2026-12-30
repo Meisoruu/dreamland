@@ -29,7 +29,10 @@ fn tiles_and_blocks_have_the_same_numbers() {
     assert_eq!(TILE_NAMES[names.len()..], ["diamond_ore"]);
     let t = tables();
     let list = g["blocks"].as_array().unwrap();
-    assert_eq!(t.blocks[list.len()..].iter().map(|b| b.name.as_str()).collect::<Vec<_>>(), ["diamond_ore"]);
+    let ours: Vec<_> = t.blocks[list.len()..].iter().map(|b| b.name.as_str()).collect();
+    let logs = ["log", "birch_log", "spruce_log", "acacia_log"].map(|l| [format!("{l}_x"), format!("{l}_z")]);
+    assert_eq!(ours[0], "diamond_ore");
+    assert_eq!(ours[1..], *logs.as_flattened());
     for (js, rs) in list.iter().zip(&t.blocks) {
         let kind = match rs.kind {
             Kind::Air => "air",
@@ -50,14 +53,14 @@ fn property_tables_match() {
     let (g, t) = (golden(), tables());
     let same = |key: &str, mut ours: Vec<f64>| {
         let js = nums(&g[key]);
-        // Последним стоит алмазная руда: в прежней игре её нет
+        // Последними стоят алмазная руда и лежачие брёвна: в прежней игре их нет
         let new = usize::from(blocks::DIAMOND_ORE);
         if js.len() == new {
             ours.truncate(new);
         }
         let row = js.len() / 512; // чисел на один блок в таблицах на все номера
         for (i, (a, b)) in js.iter().zip(&ours).enumerate() {
-            assert!(a == b || (row > 0 && i / row == new), "{key}[{i}]: {b}, а было {a}");
+            assert!(a == b || (row > 0 && i / row >= new), "{key}[{i}]: {b}, а было {a}");
         }
         assert_eq!(js.len(), ours.len(), "{key}");
     };

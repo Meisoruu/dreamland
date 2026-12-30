@@ -12,6 +12,16 @@ export function tree(reference) {
     else fs.copyFileSync(from, path.join(root, f));
   }
   for (const f of fs.readdirSync(path.join(reference, 'tests'))) fs.copyFileSync(path.join(reference, 'tests', f), path.join(tests, f));
+  // Входят с нынешней версией сообщений: сами сообщения те же, добавились только новые
+  const now = fs.readFileSync('crates/core/src/config.rs', 'utf8').match(/PROTOCOL: u32 = (\d+)/)[1];
+  for (const f of fs.readdirSync(tests).filter((f) => f.endsWith('.mjs'))) {
+    const file = path.join(tests, f), text = fs.readFileSync(file, 'utf8');
+    const own = text.replace(/^import \{([^}]*)\} from '\.\.\/game\/js\/config\.js';/m, (line, names) => {
+      const rest = names.split(',').map((n) => n.trim()).filter((n) => n && n !== 'PROTOCOL');
+      return names.includes('PROTOCOL') ? `import { ${rest.join(', ')} } from '../game/js/config.js'; const PROTOCOL = ${now};` : line;
+    });
+    if (own !== text) fs.writeFileSync(file, own);
+  }
   fs.copyFileSync('golden/port/rust-server.mjs', path.join(tests, 'rust-server.mjs'));
   const helpers = path.join(tests, 'helpers.mjs');
   fs.writeFileSync(helpers, fs.readFileSync(helpers, 'utf8')

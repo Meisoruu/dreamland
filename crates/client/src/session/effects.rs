@@ -6,10 +6,12 @@ use dreamland_core::blocks::tables;
 use dreamland_core::math::Point;
 use dreamland_core::mobs::enemies::rules;
 use dreamland_core::protocol::Cell;
+use dreamland_core::survival::fuel;
 
-use super::{Cue, Session};
+use super::{Cue, Session, middle};
 use crate::creatures::{BeastNews, FoeNews};
 use crate::effects::Moment;
+use crate::gauge::{self, Gauge};
 use crate::light;
 use crate::particles::Kind;
 use crate::settings::Settings;
@@ -41,16 +43,35 @@ impl Session {
         fx.plants(&m, season.rain, random);
     }
 
+    /// Костры догорают: идут таймеры, слабеет свет
+    pub(super) fn tend_fires(&mut self, dt: f64) {
+        let eyes = self.eyes();
+        let mut gauges = std::mem::take(&mut self.gauges);
+        gauges.retain(|&cell @ [x, y, z], g| {
+            let fire = middle(cell);
+            let near =
+                eyes.distance(fire) <= gauge::FAR && self.world.sees(self.camera.at, Point::new(fire.x, fire.y + 0.4, fire.z));
+            g.update(dt, near.then(|| eyes.distance(fire)));
+            if self.fires.contains(&cell) {
+                self.world.dim([x, y, z], fuel::light(g.burn.share()));
+            }
+            !g.gone()
+        });
+        self.gauges = gauges;
+    }
+
     /// Все частицы летят дальше: свет каждой — от места, где она
     pub(super) fn air(&mut self, dt: f64) {
         let wind = self.clouds.weather.wind(&self.weather, self.clock());
         let eye = (self.camera.at, self.camera.turn());
         for cell in self.fires.iter().copied().collect::<Vec<_>>() {
-            if let Some(gain) = self.fx.hearth(cell, eye.0, dt, &mut self.random) {
+            let power = self.gauges.get(&cell).map_or(1.0, Gauge::strength);
+            if let Some(gain) = self.fx.hearth(cell, eye.0, dt, power, &mut self.random) {
                 let side = self.side(Point::new(f64::from(cell[0]) + 0.5, f64::from(cell[1]) + 0.5, f64::from(cell[2]) + 0.5));
                 self.cues.push(Cue::Sound("crackle", gain, side));
             }
         }
+        self.fx.smoulder(&self.world, eye.0, dt, &mut self.random);
         let Self { fx, world, daylight, glows, .. } = self;
         let shine = |p: Point| light::at(world, daylight, glows, p);
         let t = tables();

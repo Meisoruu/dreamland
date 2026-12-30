@@ -1,7 +1,9 @@
-// Выложить версию: сначала исходный код, потом exe в релизы GitHub, откуда его берёт лаунчер.
-//   node tools/publish.mjs           — собрать копию кода, проверить её и exe, ничего не отправляя
+// Выложить версию: сначала исходный код, потом игру в релизы GitHub, откуда её берут лаунчеры.
+//   node tools/publish.mjs           — собрать копию кода, проверить её и файлы игры, ничего не отправляя
 //   node tools/publish.mjs source    — отправить исходный код последнего коммита
-//   node tools/publish.mjs release   — выложить dist/dreamland-<версия>-portable.exe и тексты лицензий
+//   node tools/publish.mjs release   — выложить из dist игру для Windows и для Linux и тексты лицензий
+//   node tools/publish.mjs launcher  — выложить лаунчер для Linux; лаунчер для Windows — из папки прежней игры
+// Файлы для Linux собираются в Linux (tools/release.mjs, tools/launcher-linux.mjs) и кладутся в dist здесь.
 // Код уходит чистой копией одним коммитом, без рабочих заметок и без частей прежней игры, которые новой не нужны.
 // Репозиторий — по номеру из reference/launcher/config.json, вход в GitHub — тот же, что у git.
 
@@ -15,7 +17,7 @@ import { gunzipSync, zstdDecompressSync } from 'node:zlib';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const what = process.argv[2] ?? 'dry';
-if (!['dry', 'source', 'release'].includes(what)) throw new Error('понимаю только source и release');
+if (!['dry', 'source', 'release', 'launcher'].includes(what)) throw new Error('понимаю только source, release и launcher');
 const git = (cwd, args, options = {}) => execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 1 << 28, ...options });
 const { page, repoId } = JSON.parse(fs.readFileSync(path.join(ROOT, 'reference/launcher/config.json'), 'utf8'));
 const version = /^version = "([^"]+)"/m.exec(git(ROOT, ['show', 'HEAD:Cargo.toml']))[1];
@@ -39,13 +41,14 @@ async function source(send) {
     const copy = path.join(temp, 'copy');
     git(temp, ['-c', 'core.autocrlf=false', 'clone', '-q', '--depth=1', `${page}.git`, copy]);
     git(copy, ['config', 'core.autocrlf', 'false']);
-    // README там — страница для игроков, её не трогаем
-    for (const name of fs.readdirSync(copy)) if (name !== '.git' && name !== 'README.md') fs.rmSync(path.join(copy, name), { recursive: true });
+    for (const name of fs.readdirSync(copy)) if (name !== '.git') fs.rmSync(path.join(copy, name), { recursive: true });
     const files = git(ROOT, ['ls-tree', '-r', '-z', '--name-only', 'HEAD']).split('\0').filter((f) => f && wanted(f));
     // Берём из коммита, а не из папки: незаконченные правки не уходят. Свой индекс — чтобы не задеть настоящий
     const env = { ...process.env, GIT_INDEX_FILE: path.join(temp, 'index') };
     git(ROOT, ['read-tree', 'HEAD'], { env });
     git(ROOT, ['checkout-index', '-z', '--stdin', `--prefix=${copy.replaceAll('\\', '/')}/`], { env, input: files.join('\0') });
+    // README там — страница для игроков
+    fs.writeFileSync(path.join(copy, 'README.md'), git(ROOT, ['show', 'HEAD:tools/players.md']));
     fs.writeFileSync(path.join(copy, 'DEVELOPMENT.md'), git(ROOT, ['show', 'HEAD:README.md']));
 
     // Сжатое (gz, сцены Blender) смотрим развёрнутым: внутри бывают пути этого компьютера
@@ -90,10 +93,25 @@ const note = JSON.parse(fs.readFileSync(path.join(ROOT, 'tools/release-notes.jso
 if (!note) throw new Error(`нет описания версии ${version} в tools/release-notes.json`);
 const list = (lines) => lines.map((l) => `- ${l}`).join('\n');
 const body = `${list(note.en)}\n\n<!-- ru -->\n---\n\n${list(note.ru)}\n`;
-const assets = ['-portable.exe', '-licenses.txt'].map((end) => path.join(ROOT, 'dist', `dreamland-${version}${end}`));
+const GAME = {
+  tag: `v${version}`, name: version, body, make_latest: 'true',
+  files: ['-portable.exe', '-linux-x64', '-licenses.txt'].map((end) => path.join(ROOT, 'dist', `dreamland-${version}${end}`)),
+};
+const launcher = JSON.parse(git(ROOT, ['show', 'HEAD:launcher-linux/package.json'])).version;
+// Отдельный выпуск: «последней версией» на странице остаётся игра, а лаунчеры такую метку пропускают
+const LAUNCHER = {
+  tag: `launcher-linux-${launcher}`, name: `dreamland Launcher for Linux ${launcher}`, make_latest: 'false',
+  files: [path.join(ROOT, 'dist/dreamland-launcher-linux.AppImage')],
+  body: `${list(JSON.parse(git(ROOT, ['show', 'HEAD:launcher-linux/notes.json'])).en)}\n\n<!-- ru -->\n---\n\n${list(JSON.parse(git(ROOT, ['show', 'HEAD:launcher-linux/notes.json'])).ru)}\n`,
+};
+const assets = [...GAME.files, ...LAUNCHER.files];
 const sum = (file) => `sha256:${createHash('sha256').update(fs.readFileSync(file)).digest('hex')}`;
 
-async function release() {
+async function release({ tag, files, ...about }) {
+  for (const file of files) {
+    const text = fs.readFileSync(file).toString('latin1').replaceAll('\0', '').toLowerCase();
+    if ([os.userInfo().username, os.hostname()].some((s) => s.length > 3 && text.includes(s.toLowerCase()))) throw new Error(`${path.basename(file)}: внутри имя этого компьютера или человека`);
+  }
   // Ключ отдаёт git; он остаётся в памяти этого процесса
   const answer = git(ROOT, ['credential', 'fill'], { input: 'protocol=https\nhost=github.com\n\n' });
   const token = /^password=(.*)$/m.exec(answer)?.[1].trim();
@@ -111,10 +129,10 @@ async function release() {
   if (me.id !== owner.id) throw new Error('Вход выполнен под другим именем: репозиторий принадлежит не ему');
 
   // Черновик → файлы → публикация: без файлов релиз никто не увидит
-  const tag = `v${version}`, info = { tag_name: tag, name: version, body, make_latest: 'true' };
+  const info = { tag_name: tag, ...about };
   let rel = (await api(`/repos/${repo}/releases?per_page=100`)).find((r) => r.tag_name === tag);
   rel ??= await api(`/repos/${repo}/releases`, { method: 'POST', body: { ...info, draft: true } });
-  for (const file of assets) {
+  for (const file of files) {
     const name = path.basename(file), old = rel.assets?.find((a) => a.name === name);
     if (old?.state === 'uploaded') {
       if (old.size !== fs.statSync(file).size) throw new Error(`${name} уже выложен, но другого размера: поднимите версию`);
@@ -130,8 +148,9 @@ async function release() {
   console.log(`выложено: ${done.html_url}`);
 }
 
-for (const file of assets) console.log(fs.existsSync(file) ? `${path.basename(file)}: ${(fs.statSync(file).size / 2 ** 20).toFixed(1)} МБ, ${sum(file)}` : `нет файла ${path.basename(file)}: node tools/release.mjs`);
-if (what === 'release') await release();
+for (const file of assets) console.log(fs.existsSync(file) ? `${path.basename(file)}: ${(fs.statSync(file).size / 2 ** 20).toFixed(1)} МБ, ${sum(file)}` : `нет файла ${path.basename(file)}`);
+if (what === 'release') await release(GAME);
+else if (what === 'launcher') await release(LAUNCHER);
 else {
   await source(what === 'source');
   if (what === 'dry') console.log(`\n${body}`);

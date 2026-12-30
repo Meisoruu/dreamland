@@ -58,20 +58,27 @@ impl std::fmt::Display for LoadError {
 }
 impl std::error::Error for LoadError {}
 
+/// Кто чаще всего держит чужие файлы
+const HOLDERS: &str = if cfg!(windows) { " (OneDrive, антивирус)" } else { "" };
+
 /// Почему мир не сохраняется и что делать
-pub fn describe(err: &io::Error) -> (String, &'static str) {
+pub fn describe(err: &io::Error) -> (String, String) {
     use io::ErrorKind::{ReadOnlyFilesystem, StorageFull};
     match err.kind() {
-        StorageFull => ("на диске нет места".into(), "освободите место на диске — игра повторит сохранение через 30 секунд."),
-        ReadOnlyFilesystem => ("диск только для чтения".into(), "перенесите игру на обычный диск."),
+        StorageFull => {
+            ("на диске нет места".into(), "освободите место на диске — игра повторит сохранение через 30 секунд.".into())
+        }
+        ReadOnlyFilesystem => ("диск только для чтения".into(), "перенесите игру на обычный диск.".into()),
         _ if is_busy(err) => (
             format!("файл занят другой программой или нет прав на запись ({err})"),
-            "закройте программы, которые могут держать файл (OneDrive, антивирус), или подождите — игра повторяет \
-             сохранение каждые 30 секунд.",
+            format!(
+                "закройте программы, которые могут держать файл{HOLDERS}, или подождите — игра повторяет сохранение \
+                 каждые 30 секунд."
+            ),
         ),
         _ => (
             err.to_string(),
-            "не закрывайте игру, если можно, и проверьте папку с мирами — игра повторит сохранение через 30 секунд.",
+            "не закрывайте игру, если можно, и проверьте папку с мирами — игра повторит сохранение через 30 секунд.".into(),
         ),
     }
 }
@@ -80,7 +87,7 @@ fn unreadable(err: &io::Error, path: &Path) -> LoadError {
     log::error!("Мир не загружен ({err}): {}", path.display());
     LoadError(if is_busy(err) {
         format!(
-            "Файл мира занят другой программой (OneDrive, антивирус). Закройте её или подождите и попробуйте снова. \
+            "Файл мира занят другой программой{HOLDERS}. Закройте её или подождите и попробуйте снова. \
              Мир не тронут. Файл: {}",
             path.display()
         )
@@ -249,7 +256,7 @@ pub enum SaveNews {
     /// Снова сохраняется после ошибки
     Again,
     /// Причина и что делать
-    Failed(String, &'static str),
+    Failed(String, String),
     /// Ошибка та же — второй раз не говорим
     StillFailing,
 }
@@ -352,6 +359,7 @@ impl WorldStore {
                     .map(|list| list.flatten().map(|f| f.file_name().to_string_lossy().into_owned()).collect())
                     .unwrap_or_default();
                 left.retain(|f| !f.ends_with(".tmp") && (region::parse_name(f).is_some() || f.starts_with("level.json.")));
+                left.sort();
                 if !left.is_empty() {
                     // Без level.json неизвестно зерно: регионы смешались бы с чужим миром
                     left.truncate(3);
@@ -401,9 +409,11 @@ impl WorldStore {
     }
 
     fn load_regions(&mut self) -> Result<(), LoadError> {
-        let list = fs::read_dir(&self.dir).map_err(|e| unreadable(&e, &self.dir))?;
+        // Порядок важен, когда изменений больше, чем можно. Windows отдаёт файлы по именам, Linux — как попало
+        let mut list: Vec<_> = fs::read_dir(&self.dir).map_err(|e| unreadable(&e, &self.dir))?.flatten().collect();
+        list.sort_by_key(fs::DirEntry::file_name);
         let mut skipped = 0;
-        for file in list.flatten() {
+        for file in list {
             let name = file.file_name().to_string_lossy().into_owned();
             let Some((rx, rz)) = region::parse_name(&name) else { continue };
             let path = file.path();

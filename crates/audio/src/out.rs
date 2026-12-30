@@ -111,8 +111,20 @@ impl Keeper {
         }
     }
 
+    /// Первый, кто согласится играть: в Windows он один, в Linux их бывает два
     fn open(&mut self) -> Result<Stream, String> {
-        let device = cpal::default_host().default_output_device().ok_or("не найдено")?;
+        let mut why = Vec::new();
+        for id in cpal::available_hosts() {
+            match cpal::host_from_id(id).map_err(|e| e.to_string()).and_then(|host| self.open_on(&host)) {
+                Ok(stream) => return Ok(stream),
+                Err(e) => why.push(format!("{}: {e}", id.name())),
+            }
+        }
+        Err(why.join("; "))
+    }
+
+    fn open_on(&mut self, host: &cpal::Host) -> Result<Stream, String> {
+        let device = host.default_output_device().ok_or("не найдено")?;
         let usual = device.default_output_config().map_err(|e| e.to_string())?;
         let config = StreamConfig { ..usual.config() };
         let (rate, channels) = (config.sample_rate, usize::from(config.channels));
@@ -138,13 +150,13 @@ impl Keeper {
             }
         };
         let fail = move |e: cpal::Error| match e.kind() {
-            // Windows сам перевёл звук на другое устройство
+            // Система сама перевела звук на другое устройство
             ErrorKind::DeviceChanged | ErrorKind::Xrun | ErrorKind::RealtimeDenied => {}
             _ => drop(back.send(Job::Reopen(e.to_string()))),
         };
         let stream = device.build_output_stream(config, play, fail, None).map_err(|e| e.to_string())?;
         stream.play().map_err(|e| e.to_string())?;
-        log::info!("Звук: {rate} Гц, каналов {channels}");
+        log::info!("Звук: {rate} Гц, каналов {channels}, {}", host.id().name());
         Ok(stream)
     }
 

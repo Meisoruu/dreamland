@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use dreamland_core::blocks::shapes::Blocks;
-use dreamland_core::blocks::{GLASS, Id, PLANKS, SNOWY_GRASS, tables};
+use dreamland_core::blocks::{CAMPFIRE, GLASS, Id, PLANKS, SNOWY_GRASS, tables};
 use dreamland_core::config::HEIGHT;
 use dreamland_core::items::Item;
 use dreamland_core::math::{Mulberry32, Point, exp, floor};
@@ -31,6 +31,10 @@ const CATCH_UP: usize = 3;
 /// Язычки отрываются от верхней половины пламени, дым — над ним
 const FLAME_Y: f64 = 0.75;
 const SMOKE_Y: f64 = 1.05;
+/// Догоревший костёр дымит ещё столько секунд, всё слабее; клубов в секунду сначала
+pub const SMOULDER: f64 = 12.0;
+const WISPS: f64 = 2.2;
+const ASH_Y: f64 = 0.45;
 /// Факелы горят не дальше и не больше стольких
 const TORCH_RANGE: f64 = 17.0;
 const TORCHES: usize = 64;
@@ -86,6 +90,8 @@ pub struct Effects {
     pub air: Pool,
     pub specks: Vec<Speck>,
     hearths: HashMap<Cell, Hearth>,
+    /// Угли, которые ещё дымят, и сколько им осталось
+    pub smoulders: Vec<(Cell, f64)>,
     bits: Vec<Bit>,
     eggs: Vec<Egg>,
     /// Первая свободная клетка под небом
@@ -112,6 +118,7 @@ impl Default for Effects {
             air: Pool::new(160),
             specks: Vec::new(),
             hearths: HashMap::new(),
+            smoulders: Vec::new(),
             bits: Vec::new(),
             eggs: Vec::new(),
             roofs: HashMap::new(),
@@ -179,6 +186,7 @@ impl Effects {
             p.clear();
         }
         self.hearths.clear();
+        self.smoulders.clear();
         self.roofs.clear();
         self.bits.clear();
         self.eggs.clear();
@@ -466,8 +474,26 @@ impl Effects {
         Some(gain)
     }
 
-    /// Огонь, дым и искры над костром; громкость треска, если он прозвучал
-    pub fn hearth(&mut self, cell: Cell, eye: Point, dt: f64, random: &mut Mulberry32) -> Option<f64> {
+    /// Лёгкий дым над углями. Костёр сломали, залили или разожгли — дыма нет
+    pub fn smoulder(&mut self, w: &World, eye: Point, dt: f64, random: &mut Mulberry32) {
+        let fire = &mut self.fire;
+        self.smoulders.retain_mut(|(cell, left)| {
+            let [x, y, z] = *cell;
+            *left -= dt;
+            if *left <= 0.0 || w.loaded(x, y, z) != Some(CAMPFIRE) {
+                return false;
+            }
+            let at = Point::new(f64::from(x) + 0.5, f64::from(y) + ASH_Y, f64::from(z) + 0.5);
+            if eye.distance(at) <= FX_RANGE && random.next() < dt * WISPS * *left / SMOULDER {
+                fire.emit(Kind::Smoke, at, 1, random);
+            }
+            true
+        });
+    }
+
+    /// Огонь, дым и искры над костром; громкость треска, если он прозвучал. `power` — сила огня, 1 — полная:
+    /// у слабого язычки, искры и треск реже, а треск ещё и тише
+    pub fn hearth(&mut self, cell: Cell, eye: Point, dt: f64, power: f64, random: &mut Mulberry32) -> Option<f64> {
         let h = self.hearths.entry(cell).or_insert_with(|| Hearth {
             flame: random.next() * FLAME_EVERY,
             smoke: random.next() * SMOKE_EVERY,
@@ -480,7 +506,7 @@ impl Effects {
             return None;
         }
         for (left, every, kind, up) in
-            [(&mut h.flame, FLAME_EVERY, Kind::Flame, FLAME_Y), (&mut h.smoke, SMOKE_EVERY, Kind::Smoke, SMOKE_Y)]
+            [(&mut h.flame, FLAME_EVERY / power, Kind::Flame, FLAME_Y * power), (&mut h.smoke, SMOKE_EVERY, Kind::Smoke, SMOKE_Y)]
         {
             *left -= dt;
             let mut n = 0;
@@ -494,15 +520,15 @@ impl Effects {
         }
         h.spark -= dt;
         if h.spark <= 0.0 {
-            h.spark = between(random, [SPARK_EVERY * 0.3, SPARK_EVERY * 1.7]);
-            self.fire.emit(Kind::Spark, Point::new(x, y + FLAME_Y + 0.1, z), 1, random);
+            h.spark = between(random, [SPARK_EVERY * 0.3, SPARK_EVERY * 1.7]) / power;
+            self.fire.emit(Kind::Spark, Point::new(x, y + FLAME_Y * power + 0.1, z), 1, random);
         }
         h.crackle -= dt;
         if h.crackle > 0.0 {
             return None;
         }
-        h.crackle = between(random, CRACKLE_EVERY);
-        Some(fade_to(far, 16.0)).filter(|&g| g > 0.0)
+        h.crackle = between(random, CRACKLE_EVERY) / power;
+        Some(fade_to(far, 16.0) * power).filter(|&g| g > 0.0)
     }
 
     /// Факелы рядом: язычки, искры и дымок. `at` — клетка и сдвиг к стене; `back` — куда не смотрит камера
@@ -536,10 +562,10 @@ mod tests {
     fn a_fire_smokes_and_dies() {
         let (mut fx, mut random) = (Effects::default(), Mulberry32::new(3));
         let (cell, eye) = ([2, 5, 3], Point::new(0.0, 6.0, 0.0));
-        let crackles = (0..200).filter_map(|_| fx.hearth(cell, eye, 0.05, &mut random)).count();
+        let crackles = (0..200).filter_map(|_| fx.hearth(cell, eye, 0.05, 1.0, &mut random)).count();
         assert!((7..=25).contains(&crackles), "треск: {crackles}");
         assert!(fx.fire_out(cell, eye, &mut random).is_some_and(|g| g > 0.0 && g < 1.0));
         assert!(fx.fire_out(cell, eye, &mut random).is_none(), "второй раз не гаснет");
-        assert!(fx.hearth(cell, Point::new(0.0, 90.0, 0.0), 9.0, &mut random).is_none(), "издали не дымит");
+        assert!(fx.hearth(cell, Point::new(0.0, 90.0, 0.0), 9.0, 1.0, &mut random).is_none(), "издали не дымит");
     }
 }

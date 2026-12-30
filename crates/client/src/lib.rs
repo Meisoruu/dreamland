@@ -16,6 +16,7 @@ pub mod field;
 pub mod figure;
 pub mod flask;
 pub mod forms;
+pub mod gauge;
 pub mod graphics;
 pub mod hand;
 pub mod hud;

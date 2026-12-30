@@ -9,7 +9,7 @@ mod news;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use dreamland_core::blocks::shapes::{Blocks, wet_at};
 use dreamland_core::blocks::{CAMPFIRE_LIT, Id};
@@ -43,6 +43,7 @@ use crate::creatures::{Foes, Herd};
 use crate::drops::{Drops, Falls};
 use crate::effects::Effects;
 use crate::figure::{Figure, Remotes, at};
+use crate::gauge::Gauge;
 use crate::hand::{self, Hand, Noise};
 use crate::input::{Deed, Input};
 use crate::light::{self, Day, Glow, HELD_LIGHTS, HandLight, Rgb, brightest};
@@ -299,6 +300,8 @@ pub struct Session {
     pub lids: BTreeSet<Cell>,
     pub doors: HashMap<Cell, Turning>,
     pub fires: BTreeSet<Cell>,
+    /// Таймеры над кострами: горящими и только что потухшими
+    pub gauges: BTreeMap<Cell, Gauge>,
     pub roasts: HashMap<Cell, (&'static str, f64)>,
     pub graves: Vec<Grave>,
     pub players: Vec<Online>,
@@ -433,6 +436,7 @@ impl Session {
             lids: BTreeSet::new(),
             doors: HashMap::new(),
             fires: BTreeSet::new(),
+            gauges: BTreeMap::new(),
             roasts: HashMap::new(),
             graves: Vec::new(),
             players: Vec::new(),
@@ -675,6 +679,7 @@ impl Session {
         self.remotes.update(dt);
         self.update_me(dt);
         self.bubbles(dt);
+        self.tend_fires(dt);
         self.air(dt);
         self.talk(dt);
     }

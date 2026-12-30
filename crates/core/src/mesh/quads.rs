@@ -32,6 +32,21 @@ pub struct Face {
     pub(super) beside: [isize; 8],
 }
 
+impl Face {
+    /// Какая плитка на этой грани лежачего бревна и на сколько четвертей повёрнута: кора идёт вдоль него.
+    /// `lying` — из таблицы блоков; у остальных блоков всё как есть
+    #[inline]
+    pub(super) fn lie(&self, tile: usize, lying: u8) -> (usize, u8) {
+        let Some(axis) = lying.checked_sub(1).map(usize::from) else { return (tile, 0) };
+        if self.dir[axis] != 0 {
+            return (1, 0);
+        }
+        // Идёт ли ось вверх по рисунку: место его нижнего и верхнего края на ней разное
+        let edge = |uv| self.corners.iter().find(|c| c.uv == uv).map(|c| c.at[axis]);
+        (0, u8::from(edge([0, 0]) == edge([0, 1])))
+    }
+}
+
 const fn step(d: [isize; 3]) -> isize {
     d[1] * PP as isize + d[2] * P as isize + d[0]
 }
@@ -185,4 +200,32 @@ pub trait Sink {
     /// Всё с вырезом, что не укладывается в целый куб
     fn detail(&mut self, q: &Quad);
     fn water(&mut self, q: &Quad);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Рисунок коры идёт вдоль бревна, торцы — на двух гранях поперёк
+    #[test]
+    fn bark_runs_along_a_lying_log() {
+        for axis in [0usize, 2] {
+            for (side, face) in FACES.iter().enumerate() {
+                let (part, turns) = face.lie(face.tile, axis as u8 + 1);
+                if face.dir[axis] != 0 {
+                    assert_eq!((part, turns), (1, 0), "торец");
+                    continue;
+                }
+                assert_eq!(part, 0);
+                let q = CubeFace { side: side as u8, turns, ..CubeFace::default() };
+                let c = [0, 1, 2, 3].map(|k| cube_corner(&q, k));
+                for (a, b) in [(0, 1), (0, 2), (1, 3), (2, 3)] {
+                    let along = c[a].0[axis] != c[b].0[axis];
+                    let up = c[a].1[1] != c[b].1[1];
+                    assert_eq!(along, up, "ось {axis}, грань {side}");
+                }
+            }
+        }
+        assert_eq!(FACES[3].lie(0, 0), (0, 0));
+    }
 }

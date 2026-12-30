@@ -1,7 +1,7 @@
 //! Слова сервера: что случилось в мире, у других игроков и у нас.
 
 use dreamland_core::blocks::shapes::Blocks;
-use dreamland_core::blocks::{AIR, CAMPFIRE_LIT, Id, LEAVES, is_campfire, is_lava, is_water, tables};
+use dreamland_core::blocks::{AIR, CAMPFIRE, CAMPFIRE_LIT, Id, LEAVES, is_campfire, is_lava, is_water, tables};
 use dreamland_core::config::CHUNK;
 use dreamland_core::items::using::HpSync;
 use dreamland_core::math::{Point, floor};
@@ -10,6 +10,8 @@ use dreamland_core::protocol::from_server::{FromServer, Welcome};
 
 use super::{Chest, Ctx, Cue, End, Session, Turning, Window, middle};
 use crate::chat::Voice;
+use crate::effects::SMOULDER;
+use crate::gauge::Gauge;
 use crate::link::Status;
 use crate::particles::Kind;
 use crate::sounds::{broken, fade, place, step};
@@ -63,6 +65,10 @@ impl Session {
                     None => self.roasts.remove(&cell),
                 };
             }
+            FromServer::Burn(cell, burn) if self.fires.contains(&cell) => {
+                self.gauges.entry(cell).and_modify(|g| g.hear(burn)).or_insert_with(|| Gauge::new(burn));
+            }
+            FromServer::Burn(..) => {} // уже погас
             FromServer::HomeFx(cell, name) => {
                 match name {
                     "open" => drop(self.lids.insert(cell)),
@@ -322,10 +328,16 @@ impl Session {
     pub(super) fn fire(&mut self, cell: Cell, lit: bool) {
         if lit {
             self.fires.insert(cell);
-        } else if self.fires.remove(&cell)
-            && let Some(gain) = self.fx.fire_out(cell, self.camera.at, &mut self.random)
-        {
-            self.play("fizzle", gain);
+        } else if self.fires.remove(&cell) {
+            if let Some(g) = self.gauges.get_mut(&cell) {
+                g.put_out();
+            }
+            if let Some(gain) = self.fx.fire_out(cell, self.camera.at, &mut self.random) {
+                self.play("fizzle", gain);
+            }
+            if self.world.get(cell[0], cell[1], cell[2]) == CAMPFIRE {
+                self.fx.smoulders.push((cell, SMOULDER)); // сломанный и залитый не дымят
+            }
         }
     }
 
@@ -374,6 +386,7 @@ impl Session {
         self.foes.list.clear();
         self.drops.list.clear();
         self.roasts.clear();
+        self.gauges.clear();
         self.fx.clear();
         self.lids.clear();
         self.closed = 0;

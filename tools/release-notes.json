@@ -1,5 +1,24 @@
 [
   {
+    "version": "2.2.0",
+    "en": [
+      "The game now runs on Linux, and there is a separate launcher for it. Linux needs a graphics card with a Vulkan driver and a 64-bit system no older than Ubuntu 22.04 or Debian 12.",
+      "A lit campfire shows how much longer it will burn: a ring floats above the fire and shrinks as the time runs out.",
+      "Logs can be laid on their side: place them against the side of a block and they lie in that direction.",
+      "Worlds and online play are the same on Windows and Linux, so you can play together.",
+      "Everyone in an online game needs 2.2.0: versions 2.1.0 and older cannot connect to it.",
+      "Once you have played a world in 2.2.0, do not open it in older versions: they do not know about lying logs."
+    ],
+    "ru": [
+      "Игра теперь работает и в Linux, для него есть отдельный лаунчер. Нужны видеокарта с драйвером Vulkan и 64-битная система не старее Ubuntu 22.04 или Debian 12.",
+      "Над горящим костром видно, сколько ему ещё гореть: кольцо над огнём убывает вместе со временем.",
+      "Брёвна можно класть на бок: приложите бревно к боковой стороне блока, и оно ляжет в эту сторону.",
+      "Миры и игра по сети в Windows и Linux одни и те же: играть можно вместе.",
+      "Для игры по сети у всех должна быть 2.2.0: версии 2.1.0 и старше к ней не подключаются.",
+      "Мир, в котором вы играли в 2.2.0, не открывайте в старых версиях: они не знают лежачих брёвен."
+    ]
+  },
+  {
     "version": "2.1.0",
     "en": [
       "Diamond ore, deep underground, and five diamond tools: pickaxe, axe, shovel, sword and hoe. They last three times as long as stone ones.",

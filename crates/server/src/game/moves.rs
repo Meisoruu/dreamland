@@ -229,6 +229,7 @@ impl Game {
             for p in open.into_iter().filter(|p| p[0] >> 4 == cx && p[2] >> 4 == cz) {
                 self.send(id, FromServer::HomeFx(p, "open"));
             }
+            self.show_fires(id, cx, cz);
             for p in self.roasting_in(cx, cz) {
                 self.show_roast(p, Some(id));
             }

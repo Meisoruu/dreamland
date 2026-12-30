@@ -266,7 +266,7 @@ fn chunks(case: &Value) -> ([Chunk; 9], [i32; 2]) {
                 }
             }
         }
-        Chunk { data, max_y }
+        Chunk { data, max_y, dim: Vec::new() }
     });
     (chunks, at)
 }

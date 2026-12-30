@@ -18,7 +18,8 @@ use chrono::{DateTime, Local, Utc};
 /// Файл занят или нет прав — часто временно
 pub fn is_busy(err: &io::Error) -> bool {
     // Отказ в доступе, совместное использование, блокировка части файла
-    matches!(err.raw_os_error(), Some(5 | 32 | 33)) || err.kind() == io::ErrorKind::PermissionDenied
+    let busy = cfg!(windows) && matches!(err.raw_os_error(), Some(5 | 32 | 33));
+    busy || matches!(err.kind(), io::ErrorKind::PermissionDenied | io::ErrorKind::ResourceBusy)
 }
 
 /// Метка времени для имён файлов: 2026-11-24_22-30-15

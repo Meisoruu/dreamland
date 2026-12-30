@@ -10,7 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use dreamland_core::blocks::shapes::Blocks;
-use dreamland_core::blocks::{AIR, tables};
+use dreamland_core::blocks::{AIR, BIRCH_LOG, CAMPFIRE, CAMPFIRE_LIT, tables};
 use dreamland_core::items::Item;
 use dreamland_core::items::inventory::Action;
 use dreamland_core::items::inventory::Button;
@@ -263,6 +263,12 @@ fn story(r: &mut Robot) -> (Cell, Item) {
     r.dig([spot[0], spot[1] + 1, spot[2]]);
     r.collect();
     let have = r.count(item);
+    // У бока нижнего полено ложится, а в сумку возвращается обычным
+    let cell = lay(r, spot);
+    assert_eq!(r.count(item), have - 1);
+    r.dig(cell);
+    r.collect();
+    assert_eq!(r.count(item), have);
 
     // Сумка открылась, стопку взяли и вернули
     r.tap("KeyE");
@@ -327,6 +333,83 @@ fn look_around(r: &mut Robot) -> Option<Cell> {
         }
     }
     None
+}
+
+/// Прислоняет бревно из руки к боку блока, что ближе к глазам. Оно лежит торцом к нему
+fn lay(r: &mut Robot, [x, y, z]: Cell) -> Cell {
+    // Отойти: в клетке, где стоишь, бревно не положить
+    let c = super::middle([x, y, z]);
+    r.look(c);
+    r.down("KeyS");
+    r.until(5.0, "отошёл от стены", |s| s.player.pos.flat(c) > 2.3);
+    r.up("KeyS");
+    r.wait(0.3);
+    let e = r.s.eyes();
+    let (dx, dz) = (e.x - c.x, e.z - c.z);
+    let (normal, along) =
+        if dx.abs() > dz.abs() { ([dx.signum() as i32, 0, 0], "_x") } else { ([0, 0, dz.signum() as i32], "_z") };
+    r.look(Point::new(c.x + f64::from(normal[0]) * 0.49, c.y, c.z + f64::from(normal[2]) * 0.49));
+    r.tick();
+    r.tick();
+    assert_eq!(r.s.target.map(|t| (t.cell(), t.normal)), Some(([x, y, z], normal)), "под прицелом не бок");
+    r.tap("Mouse2");
+    let cell = [x + normal[0], y, z + normal[2]];
+    let name = |s: &Session| &*tables().blocks[s.world.get(cell[0], cell[1], cell[2]) as usize].name;
+    assert!(name(&r.s).ends_with(along), "{along}: {}, {:?}", name(&r.s), r.s.notice);
+    r.until(5.0, "сервер подтвердил полено", |s| s.unsure.is_empty() && s.pending.is_empty());
+    assert!(name(&r.s).ends_with(along), "сервер положил иначе: {}", name(&r.s));
+    r.wait(0.3);
+    cell
+}
+
+/// Костёр: поставить, разжечь палкой, подбросить, переждать паузу и дождаться, пока догорит
+fn campfire(r: &mut Robot) -> Cell {
+    for (slot, name) in ["birch_log", "campfire", "stick"].into_iter().enumerate() {
+        r.s.bag_act(Action::CreativeSet(slot, Item::find(name).unwrap()));
+    }
+    r.tap("Digit2");
+    let spot = free_spot(r);
+    let [x, y, z] = spot;
+    r.look(on_top(spot));
+    r.tick();
+    r.tick();
+    r.tap("Mouse2");
+    r.until(5.0, "костёр стоит", |s| s.world.get(x, y, z) == CAMPFIRE && s.unsure.is_empty());
+    r.wait(0.4);
+    r.tap("Digit3");
+    let feed = |r: &mut Robot| {
+        r.look(Point::new(f64::from(x) + 0.5, f64::from(y) + 0.2, f64::from(z) + 0.5));
+        r.tick();
+        r.tick();
+        assert_eq!(r.s.target.map(|t| t.cell()), Some(spot), "под прицелом не костёр");
+        r.tap("Mouse2");
+    };
+    let left = |s: &Session| s.gauges.get(&spot).map_or(0.0, |g| g.burn.left);
+    feed(r);
+    r.until(5.0, "разгорелся", |s| s.world.get(x, y, z) == CAMPFIRE_LIT && left(s) > 0.0);
+    assert!(left(&r.s) > 13.0 && left(&r.s) <= 15.0, "палка горит {}", left(&r.s));
+
+    r.tap("Escape");
+    assert!(r.s.paused);
+    r.wait(0.3);
+    let was = left(&r.s);
+    r.wait(1.0);
+    assert!((left(&r.s) - was).abs() < 0.05, "таймер идёт на паузе: {was} и {}", left(&r.s));
+    r.tap("Escape");
+    r.wait(1.0);
+    let now = left(&r.s);
+    assert!(now < was - 0.7 && now > was - 1.6, "после паузы таймер прыгнул: {was} и {now}");
+
+    feed(r);
+    r.until(5.0, "подбросили", |s| left(s) > now + 12.0);
+    let start = Instant::now();
+    let due = left(&r.s);
+    r.until(40.0, "догорел", |s| s.world.get(x, y, z) == CAMPFIRE);
+    let took = start.elapsed().as_secs_f64();
+    assert!((took - due).abs() < 1.5, "таймер обещал {due}, а горел {took}");
+    assert!(r.s.fx.smoulders.iter().any(|s| s.0 == spot), "угли не дымят");
+    r.until(3.0, "таймер пропал", |s| s.gauges.is_empty());
+    spot
 }
 
 /// Сундук: поставить, положить стопку, закрыть, открыть, забрать
@@ -547,6 +630,37 @@ fn chest_next_door() {
     let server = Server::start(Host::new(dir, Options { local: true, ..Options::default() })).unwrap();
     let mut r = Robot::enter(Link::local(server.connect(), "Робот"), false);
     chest(&mut r);
+    drop(r);
+    server.stop();
+    drop(fs::remove_dir_all(root));
+}
+
+#[test]
+fn campfire_burns_as_long_as_its_timer() {
+    let root = folder("campfire");
+    let dir = world(&root, true);
+    let start = || Server::start(Host::new(dir.clone(), Options { local: true, ..Options::default() })).unwrap();
+    let server = start();
+    let mut r = Robot::enter(Link::local(server.connect(), "Робот"), false);
+    let [x, y, z] = campfire(&mut r);
+
+    // Лежачее бревно переживает выход из мира, а «взять блок» даёт обычное
+    r.dig([x, y, z]);
+    r.tap("Digit1");
+    r.look(on_top([x, y, z]));
+    r.tick();
+    r.tick();
+    r.tap("Mouse2");
+    r.until(5.0, "бревно стоит", |s| s.world.get(x, y, z) == BIRCH_LOG && s.unsure.is_empty());
+    r.wait(0.3);
+    let [x, y, z] = lay(&mut r, [x, y, z]);
+    let lying = r.s.world.get(x, y, z);
+    assert_eq!(Item::of_block(lying).map(Item::name), Some("birch_log"));
+    drop(r);
+    assert!(server.stop());
+    let server = start();
+    let r = Robot::enter(Link::local(server.connect(), "Робот"), false);
+    assert_eq!(r.s.world.get(x, y, z), lying, "после выхода лежит иначе");
     drop(r);
     server.stop();
     drop(fs::remove_dir_all(root));

@@ -9,6 +9,7 @@ pub mod home;
 mod ids;
 pub mod land;
 mod lantern;
+pub mod logs;
 pub mod roots;
 pub mod shapes;
 
@@ -78,6 +79,8 @@ pub struct Tables {
     pub emit: [u8; TABLE],
     pub tile_of: [[u16; 3]; TABLE],
     pub log_kind: [u8; TABLE],
+    /// Бревно лежит набок: 1 — вдоль X, 3 — вдоль Z, 0 — всё остальное. Плитка бока у него — торец
+    pub lying: [u8; TABLE],
     pub leaf_kind: [u8; TABLE],
     /// Сыплется, на нём растёт кактус
     pub sand_kind: [u8; TABLE],
@@ -330,6 +333,7 @@ fn build() -> Tables {
     lantern::install(&mut b);
     campfire::install(&mut b);
     caves::install_newest(&mut b);
+    logs::install(&mut b);
     finish(b)
 }
 
@@ -346,6 +350,7 @@ fn finish(b: Builder) -> Tables {
         emit: zero,
         tile_of: [[0; 3]; TABLE],
         log_kind: zero,
+        lying: zero,
         leaf_kind: zero,
         sand_kind: zero,
         soil_kind: zero,
@@ -389,6 +394,12 @@ fn finish(b: Builder) -> Tables {
         t.soil_kind[i] = u8::from(g.soil);
         if let Some(tuft) = g.tuft {
             t.tuft[i] = TILE_NAMES.iter().position(|&n| n == tuft).unwrap() as u16;
+        }
+    }
+    for id in 0..t.blocks.len() {
+        if let Some(axis) = logs::axis(id as Id) {
+            t.log_kind[id] = 1;
+            t.lying[id] = axis as u8 + 1;
         }
     }
     // Костёр — низкая куча поленьев

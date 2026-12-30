@@ -17,6 +17,7 @@ use crate::mobs::sheep::faces::Face;
 use crate::mobs::sheep::{Pack, State};
 use crate::physics::climb::is_pose;
 use crate::sky::clouds::Sky;
+use crate::survival::fuel::Burn;
 use crate::survival::{Cause, Needs, SURVIVAL};
 use crate::{js, skin};
 
@@ -28,6 +29,8 @@ const BOIL_MAX: f64 = 120.0;
 const MUSIC: [&str; 1] = ["start"];
 const FARM_FX: [&str; 6] = ["grow", "hoe", "water", "love", "shell", "thunder"];
 const HOME_FX: [&str; 7] = ["door", "gate", "open", "close", "shear", "transfer", "barrel"];
+/// Дольше ни один костёр не горит, с: остальное в сообщении — ошибка
+const BURN_MAX: f64 = 86_400.0;
 const ROAST: [&str; 4] = ["chicken", "potato", "mutton", "beef"];
 
 #[derive(Clone, PartialEq, Debug)]
@@ -211,6 +214,8 @@ pub enum FromServer {
     },
     FarmFx(Cell, &'static str),
     Roast(Cell, Option<&'static str>, f64),
+    /// Сколько ещё горит костёр. Версия 2.1.0 этого сообщения не знает и пропускает его
+    Burn(Cell, Burn),
     HomeFx(Cell, &'static str),
     /// ack — номер последнего учтённого действия
     Inv {
@@ -510,6 +515,10 @@ impl FromServer {
                 let food = if raw.is_null() { None } else { Some(word(raw, ROAST)?) };
                 Self::Roast(cell_of(&m["p"])?, food, m["t"].as_f64()?)
             }
+            "burn" => {
+                let secs = |v: &Value| v.as_f64().filter(|v| (0.0..=BURN_MAX).contains(v));
+                Self::Burn(cell_of(&m["p"])?, Burn { left: secs(&m["left"])?, full: secs(&m["full"])? })
+            }
             "homeFx" => Self::HomeFx(cell_of(&m["p"])?, word(&m["name"], HOME_FX)?),
             "inv" => Self::Inv { ack: int(&m["ack"])?, inv: Box::new(Inventory::unpack(m)) },
             "mode" => Self::Mode { creative: m["mode"] == "creative" },
@@ -660,6 +669,7 @@ impl FromServer {
             Self::Season { n, on, weather } => ("season", json!({ "n": n, "on": on, "weather": weather })),
             Self::FarmFx(p, name) => ("farmFx", json!({ "p": p, "name": name })),
             Self::Roast(p, id, t) => ("roast", json!({ "p": p, "id": id, "t": n(*t) })),
+            Self::Burn(p, b) => ("burn", json!({ "p": p, "left": n(b.left), "full": n(b.full) })),
             Self::HomeFx(p, name) => ("homeFx", json!({ "p": p, "name": name })),
             Self::Inv { ack, inv } => {
                 let mut out = inv.pack();

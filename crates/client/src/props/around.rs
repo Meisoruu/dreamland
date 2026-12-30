@@ -14,6 +14,7 @@ use crate::creatures::{Foe, Rig};
 use crate::debug::edges;
 use crate::drops::Lying;
 use crate::figure::at;
+use crate::gauge::Gauge;
 use crate::light::Rgb;
 use crate::mobs::bones::EYE;
 use crate::mobs::{cow, flock};
@@ -242,7 +243,8 @@ impl Props {
             let turn = f64::from((x * 7 + z * 13).rem_euclid(4)) * std::f64::consts::FRAC_PI_2;
             let foot = DVec3::new(f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5);
             self.air = s.air_at(Point::new(foot.x, foot.y, foot.z));
-            let place = DAffine3::from_rotation_translation(DQuat::from_rotation_y(turn), foot);
+            let power = s.gauges.get(&[x, y, z]).map_or(1.0, Gauge::strength);
+            let place = DAffine3::from_scale_rotation_translation(DVec3::splat(power), DQuat::from_rotation_y(turn), foot);
             let uv = [frame as f32 * STEP, 0.0, STEP, 1.0];
             self.put(mesh, picture, place, Dress { paint: Paint::Both, light: [FLAME; 3], uv, cut: 0.5, ..PLAIN });
         }

@@ -995,8 +995,10 @@ impl Menu {
             {
                 s.card = n.checked_sub(1).map(|i| desk.cards[i].1);
             }
+            // В Linux выбирать не из чего: там только Vulkan
             let rows = ["Авто", "Vulkan", "DirectX 12"];
-            if let Some(n) = f.select("интерфейс", "Рисовать через ", "после перезапуска игры", &rows, find(&APIS, s.api))
+            if cfg!(windows)
+                && let Some(n) = f.select("интерфейс", "Рисовать через ", "после перезапуска игры", &rows, find(&APIS, s.api))
             {
                 s.api = APIS[n];
             }

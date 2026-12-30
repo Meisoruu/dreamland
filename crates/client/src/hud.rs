@@ -5,12 +5,14 @@ use dreamland_art::shelf::Picture;
 use dreamland_art::vector::{self, Stroke};
 use dreamland_core::items::{Item, Stack};
 use dreamland_core::math::{Point, round};
+use dreamland_core::protocol::Cell;
 use dreamland_core::survival::{SURVIVAL, thirst_icons};
 use glam::{DVec3, DVec4};
 
 use crate::binds::Binds;
 use crate::chat::{FADE_AFTER, Voice};
 use crate::dial::{Dial, SKULL};
+use crate::gauge;
 use crate::session::{BAR, Flash, Hold, MAX_HP, Session, Stage};
 use crate::ui::{Area, Font, Look, Shadow, To, Ui, font, id, piece, rgb, rgba};
 use crate::wake;
@@ -113,6 +115,8 @@ pub struct Hud {
     /// Мини-карта: «off», «north» или «rotate» и масштаб
     pub map: (&'static str, usize),
     dial: Dial,
+    /// Рабочий список таймеров над кострами
+    order: Vec<(f64, Cell)>,
     /// Окно вместо отладки F3
     pub debug: Option<String>,
 }
@@ -294,6 +298,7 @@ impl Hud {
             if !covered && !night {
                 self.names(ui, s);
                 graves(ui, s);
+                gauge::draw(ui, s, &mut self.order);
                 if s.crosshair {
                     crosshair_at(ui);
                 }

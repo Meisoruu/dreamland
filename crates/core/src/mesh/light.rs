@@ -111,7 +111,10 @@ impl Light {
                 }
                 self.burning = true;
                 for (x, &id) in src.iter().enumerate() {
-                    let glow = (cell[id as usize % TABLE] >> 8) as u8;
+                    let mut glow = (cell[id as usize % TABLE] >> 8) as u8;
+                    if glow > 0 {
+                        glow = chunk.dimmed(row * CHUNK + x).map_or(glow, |weak| weak.min(glow));
+                    }
                     if glow > self.far[(start + x) % LAYER] {
                         self.lamps.push(((start + x) as u32, glow));
                     }

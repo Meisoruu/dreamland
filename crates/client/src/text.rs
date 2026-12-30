@@ -3,7 +3,6 @@
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
-use std::path::PathBuf;
 use std::rc::Rc;
 
 use cosmic_text::{
@@ -14,8 +13,84 @@ use dreamland_art::paper::{Atlas, INK, MASK, Quad, Spot};
 
 /// Не нужна столько кадров — раскладку забываем
 const FORGET: u64 = 240;
-/// Сколько буквы занимают над чертой и под ней, долей размера: Segoe UI и Consolas
+/// Сколько буквы занимают над чертой и под ней, долей размера: Segoe UI и Consolas. По ним сверстано всё окно, поэтому
+/// и чужой шрифт стоит на тех же строках
 const RISE: [[f32; 2]; 2] = [[1.0791, 0.251], [0.9199, 0.251]];
+
+/// Шрифты Windows лежат в её папке. Вшивать их нельзя: лицензия не разрешает
+#[cfg(windows)]
+mod fonts {
+    use super::fontdb::Database;
+
+    pub const NAMES: [&str; 2] = ["Segoe UI", "Consolas"];
+
+    pub fn load() -> Database {
+        let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+        let folder = std::path::PathBuf::from(root).join("Fonts");
+        let mut db = Database::new();
+        for file in [
+            "segoeui.ttf",
+            "segoeuib.ttf",
+            "seguisb.ttf",
+            "seguibl.ttf",
+            "segoeuii.ttf",
+            "segoeuiz.ttf",
+            "seguisym.ttf",
+            "consola.ttf",
+            "consolab.ttf",
+        ] {
+            let _ = db.load_font_file(folder.join(file)); // чего-то нет — возьмём похожий
+        }
+        if db.is_empty() {
+            db.load_system_fonts();
+        }
+        db
+    }
+
+    pub fn fit(_: u16, _: bool, _: bool) -> f32 {
+        1.0
+    }
+}
+
+/// В Linux какие шрифты стоят — заранее неизвестно, поэтому везём свои, свободные
+#[cfg(not(windows))]
+mod fonts {
+    use super::fontdb::Database;
+
+    pub const NAMES: [&str; 2] = ["Noto Sans", "Noto Sans Mono"];
+
+    pub fn load() -> Database {
+        let mut db = Database::new();
+        let files: [&'static [u8]; 10] = [
+            include_bytes!("../fonts/NotoSans-Regular.ttf"),
+            include_bytes!("../fonts/NotoSans-SemiBold.ttf"),
+            include_bytes!("../fonts/NotoSans-Bold.ttf"),
+            include_bytes!("../fonts/NotoSans-Black.ttf"),
+            include_bytes!("../fonts/NotoSans-Italic.ttf"),
+            include_bytes!("../fonts/NotoSans-BoldItalic.ttf"),
+            include_bytes!("../fonts/NotoSansMono-Regular.ttf"),
+            include_bytes!("../fonts/NotoSansMono-Bold.ttf"),
+            include_bytes!("../fonts/DejaVuSans.ttf"), // стрелки и значки, которых нет в Noto
+            include_bytes!("../fonts/DejaVuSans-Bold.ttf"),
+        ];
+        for file in files {
+            db.load_font_source(super::fontdb::Source::Binary(std::sync::Arc::new(file)));
+        }
+        db
+    }
+
+    /// Во сколько раз уменьшить буквы, чтобы надписи были не шире, чем в Windows. Посчитано по всем надписям игры
+    pub fn fit(weight: u16, italic: bool, mono: bool) -> f32 {
+        match (mono, italic, weight) {
+            (true, ..) => 0.916,
+            (_, true, ..600) => 0.955,
+            (_, true, _) => 1.0,
+            (_, _, ..650) => 0.92,
+            (_, _, 650..800) => 0.935,
+            _ => 0.945,
+        }
+    }
+}
 
 /// Кусок надписи со своим видом
 #[derive(Clone, Copy, Debug)]
@@ -92,26 +167,9 @@ impl Default for Text {
 }
 
 impl Text {
-    /// Segoe UI и Consolas из папки Windows; остальные шрифты не читаем — их бывают сотни
+    /// Только нужные шрифты; остальные не читаем — их бывают сотни
     pub fn new() -> Self {
-        let folder = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into())).join("Fonts");
-        let mut db = fontdb::Database::new();
-        for file in [
-            "segoeui.ttf",
-            "segoeuib.ttf",
-            "seguisb.ttf",
-            "seguibl.ttf",
-            "segoeuii.ttf",
-            "segoeuiz.ttf",
-            "seguisym.ttf",
-            "consola.ttf",
-            "consolab.ttf",
-        ] {
-            let _ = db.load_font_file(folder.join(file)); // чего-то нет — возьмём похожий
-        }
-        if db.is_empty() {
-            db.load_system_fonts();
-        }
+        let db = fonts::load();
         let fonts = (!db.is_empty()).then(|| FontSystem::new_with_locale_and_db("ru".into(), db));
         Self { fonts, swash: SwashCache::new(), laid: HashMap::new(), drawn: HashMap::new(), blurs: HashMap::new(), frame: 0 }
     }
@@ -158,10 +216,11 @@ impl Text {
             let mut buffer = Buffer::new(fonts, metrics);
             buffer.set_wrap(if s.wrap.is_some() { Wrap::WordOrGlyph } else { Wrap::None });
             buffer.set_size(s.wrap.map(|w| w + 0.1), None);
-            let family = Family::Name(if s.mono { "Consolas" } else { "Segoe UI" });
+            let family = Family::Name(fonts::NAMES[usize::from(s.mono)]);
             let look = |n: usize, p: &Piece| {
                 let mut a = Attrs::new().family(family).weight(Weight(p.weight)).metadata(n);
-                a.metrics_opt = Some(CacheMetrics::from(metrics));
+                let size = s.size * fonts::fit(p.weight, p.italic, s.mono);
+                a.metrics_opt = Some(CacheMetrics::from(Metrics::new(size, line)));
                 if p.italic {
                     a = a.style(cosmic_text::Style::Italic);
                 }

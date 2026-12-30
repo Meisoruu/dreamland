@@ -91,6 +91,29 @@ fn digging_time_and_drops() {
 }
 
 #[test]
+fn a_lying_log_is_the_same_log() {
+    use dreamland_core::blocks::{logs, tables};
+    let axe = item("stone_axe");
+    for name in ["log", "birch_log", "spruce_log", "acacia_log"] {
+        let up = id(name);
+        assert_eq!(logs::on_face(up, [0, 1, 0]), Some(up));
+        assert_eq!(logs::on_face(up, [0, -1, 0]), Some(up));
+        for (axis, normals) in [("x", [[1, 0, 0], [-1, 0, 0]]), ("z", [[0, 0, 1], [0, 0, -1]])] {
+            let lying = id(&format!("{name}_{axis}"));
+            assert_eq!(normals.map(|n| logs::on_face(up, n)), [Some(lying); 2], "{name}");
+            assert_eq!((logs::upright(lying), Item::of_block(lying)), (Some(up), item(name)));
+            assert_eq!(break_time(lying, axe), break_time(up, axe));
+            assert!(right_tool(lying, axe));
+            assert_eq!(drops(lying, None, &mut Mulberry32::new(1)), [Stack::of(name, 1)]);
+            // Держит листву, горит от лавы
+            let t = tables();
+            assert_eq!((t.log_kind[lying as usize], t.opaque[lying as usize]), (1, 1));
+        }
+    }
+    assert_eq!(logs::on_face(id("planks"), [1, 0, 0]), None);
+}
+
+#[test]
 fn hand_recipes() {
     let craft = |g: [&str; 4]| {
         let grid = g.map(|n| if n.is_empty() { None } else { st(n, 1) });

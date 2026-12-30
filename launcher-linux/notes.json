@@ -1,0 +1,16 @@
+{
+  "en": [
+    "The dreamland launcher for Linux: pick a version, press Download, then Play.",
+    "It is one AppImage file. Allow it to run (file properties, or chmod +x) and open it. Nothing needs installing.",
+    "It shows the versions made for Linux, starting with 2.2.0.",
+    "Downloads are checked, and you can use your Minecraft skin: a PNG, 64×64 or 64×32 pixels.",
+    "English and Russian. The language follows the system and can be changed in Options."
+  ],
+  "ru": [
+    "Лаунчер dreamland для Linux: выберите версию, нажмите «Скачать», потом «Играть».",
+    "Это один файл AppImage. Разрешите его запускать (в свойствах файла или командой chmod +x) и откройте. Установка не нужна.",
+    "Он показывает версии, собранные для Linux: они начинаются с 2.2.0.",
+    "Скачанное проверяется, и можно поставить свой скин из Minecraft: PNG, 64×64 или 64×32 точки.",
+    "Английский и русский. Язык берётся из системы, сменить его можно в настройках."
+  ]
+}

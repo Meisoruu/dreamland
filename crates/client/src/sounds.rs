@@ -2,7 +2,7 @@
 //! того, кто забирает [`crate::session::Cue`].
 
 use dreamland_core::blocks::{
-    AIR, CACTUS, CAMPFIRE, CAMPFIRE_LIT, DIRT, GLASS, GRASS, GRAVEL, Id, LEAVES, LOG, PLANKS, SAND, WOOL, is_water, tables,
+    AIR, CACTUS, CAMPFIRE, CAMPFIRE_LIT, DIRT, GLASS, GRASS, GRAVEL, Id, LEAVES, PLANKS, SAND, WOOL, is_water, tables,
 };
 use dreamland_core::mobs::enemies::Kind;
 
@@ -14,7 +14,7 @@ pub fn material(id: Id) -> Option<&'static str> {
     let t = tables();
     let i = id as usize;
     let name = t.blocks.get(i)?.name.as_str();
-    if matches!(name, "workbench" | "campfire_wet") {
+    if t.log_kind[i] != 0 || matches!(name, "workbench" | "campfire_wet") {
         return Some("wood");
     }
     let known = match name {
@@ -23,7 +23,6 @@ pub fn material(id: Id) -> Option<&'static str> {
         "ice" | "amethyst" | "crystal" => "glass",
         "dry_grass" | "bog_grass" => "grass",
         "red_sand" => "sand",
-        "birch_log" | "spruce_log" | "acacia_log" => "wood",
         "birch_leaves" | "spruce_leaves" | "snowy_leaves" | "acacia_leaves" | "willow_leaves" => "leaves",
         _ if name.starts_with("roots") => "leaves",
         _ => "",
@@ -56,7 +55,7 @@ pub fn material(id: Id) -> Option<&'static str> {
         SAND => "sand",
         GRAVEL => "gravel",
         CACTUS => "cactus",
-        LOG | PLANKS | CAMPFIRE | CAMPFIRE_LIT => "wood",
+        PLANKS | CAMPFIRE | CAMPFIRE_LIT => "wood",
         LEAVES => "leaves",
         GLASS => "glass",
         WOOL => "wool",
@@ -266,7 +265,7 @@ impl Steps {
 
 #[cfg(test)]
 mod tests {
-    use dreamland_core::blocks::{STONE, WATER};
+    use dreamland_core::blocks::{LOG, STONE, WATER};
 
     use super::*;
 

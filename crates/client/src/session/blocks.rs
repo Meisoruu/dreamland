@@ -4,7 +4,7 @@ use dreamland_core::blocks::home::DIR;
 use dreamland_core::blocks::shapes::{Blocks, ray_box};
 use dreamland_core::blocks::{
     AIR, BEDROCK, CACTUS, CAMPFIRE, CAMPFIRE_LIT, CAMPFIRE_WET, FURNACE, Id, PLANKS, SPRING_WATER, farm, is_lava, is_water,
-    left_after, plant_holds, roots, tables,
+    left_after, logs, plant_holds, roots, tables,
 };
 use dreamland_core::config::{HEIGHT, REACH};
 use dreamland_core::items::inventory::Action;
@@ -497,6 +497,7 @@ impl Session {
         if roots::is_roots(id) {
             id = roots::on_face(normal).unwrap_or(id);
         }
+        id = logs::on_face(id, normal).unwrap_or(id);
         let (home, old) = (tb.home[id as usize].as_ref(), tb.home[on as usize].as_ref());
         // Вторая плита в ту же клетку — целый блок
         let merge = home.zip(old).is_some_and(|(h, o)| h.slab && o.item == h.item && normal[1] == if o.up { -1 } else { 1 });

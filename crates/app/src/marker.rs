@@ -12,7 +12,7 @@ impl Marker {
     pub fn choose(data: &Path, wanted: Api) -> (Api, Self) {
         let path = data.join("starting.txt");
         let failed = std::fs::read_to_string(&path).ok().and_then(|s| Api::parse(s.trim()));
-        (if failed == Some(wanted) { wanted.other() } else { wanted }, Self(path))
+        (wanted.other().filter(|_| failed == Some(wanted)).unwrap_or(wanted), Self(path))
     }
 
     /// Папка может быть недоступна — тогда игра просто идёт без отметки

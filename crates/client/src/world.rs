@@ -269,6 +269,7 @@ impl World {
         }
         let chunk = Arc::make_mut(&mut e.chunk);
         chunk.data[i] = id;
+        chunk.dim.retain(|d| usize::from(d.0) != i);
         self.changed = true;
         // Поворот створки, соединения ограды, рост посева не меняют свет у соседей
         let t = tables();
@@ -288,19 +289,41 @@ impl World {
         // Свой чанк и соседи по краю (общие грани и затенение) — сразу, если это блок игрока; остальные соседи — следом:
         // свет от изменения расходится до 14 блоков
         let side = |v: i32| i32::from(v == SIZE - 1) - i32::from(v == 0);
-        let (xs, zs) = (side(lx), side(lz));
+        self.relight(at, urgent.then(|| (side(lx), side(lz))));
+        true
+    }
+
+    /// Чанк и восемь соседей — пересобрать. `own` — блок поставил сам игрок и у какого он края: эти чанки — сразу
+    fn relight(&mut self, at: At, own: Option<(i32, i32)>) {
         for dz in -1..=1 {
             for dx in -1..=1 {
                 let at = (at.0 + dx, at.1 + dz);
                 let Some(n) = self.chunks.get_mut(&at) else { continue };
                 n.version += 1;
                 if n.meshed {
-                    let edge = (dx == 0 || dx == xs) && (dz == 0 || dz == zs);
-                    if urgent && edge { &mut self.urgent } else { &mut self.dirty }.insert(at);
+                    let edge = own.is_some_and(|(xs, zs)| (dx == 0 || dx == xs) && (dz == 0 || dz == zs));
+                    if edge { &mut self.urgent } else { &mut self.dirty }.insert(at);
                 }
             }
         }
-        true
+    }
+
+    /// Огонь в этой клетке светит слабее: `level` вместо обычного. Модели меняются, только когда сменился уровень
+    pub fn dim(&mut self, [x, y, z]: [i32; 3], level: u8) {
+        let at = (x.div_euclid(SIZE), z.div_euclid(SIZE));
+        let Some(e) = self.chunks.get_mut(&at).filter(|_| (0..HEIGHT as i32).contains(&y)) else { return };
+        let i = block_index(x.rem_euclid(SIZE), y, z.rem_euclid(SIZE));
+        let full = tables().emit[e.chunk.data[i] as usize];
+        if e.chunk.dimmed(i).unwrap_or(full) == level.min(full) {
+            return;
+        }
+        let chunk = Arc::make_mut(&mut e.chunk);
+        chunk.dim.retain(|d| usize::from(d.0) != i);
+        if level < full {
+            chunk.dim.push((i as u16, level));
+        }
+        self.changed = true;
+        self.relight(at, None);
     }
 
     /// Ответ сервера: все изменения чанка. Полностью заменяет то, что было: правки, которых в ответе нет,
@@ -411,6 +434,14 @@ impl World {
             };
             Some(Hit { x, y, z, block, normal, distance, hit_y: origin.y + distance * dir.y - f64::from(y) })
         })
+    }
+
+    /// Не заслоняют ли сплошные блоки одну точку от другой
+    pub fn sees(&self, from: Point, to: Point) -> bool {
+        let far = from.distance(to);
+        let dir = Point::new((to.x - from.x) / far, (to.y - from.y) / far, (to.z - from.z) / far);
+        let wall = |b: &Id| tables().opaque[*b as usize] != 0;
+        far < 1e-6 || Self::march(from, dir, far, |[x, y, z], _| self.loaded(x, y, z).filter(wall)).is_none()
     }
 
     /// Первый блок воды по лучу, если до него нет твёрдого. Глаза под водой — это блок, где глаза.

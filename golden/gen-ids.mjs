@@ -7,6 +7,9 @@ for (const name of ['diamond_ore']) {
   t.blocks.push({ id: t.blocks.length, name });
   t.tileNames.push(name);
 }
+// Лежачие брёвна: плитки у них от стоячих
+for (const log of ['log', 'birch_log', 'spruce_log', 'acacia_log'])
+  for (const axis of ['x', 'z']) t.blocks.push({ id: t.blocks.length, name: `${log}_${axis}` });
 const lines = ['//! Номера блоков и плиток. Файл сделан скриптом golden/gen-ids.mjs из таблиц игры на JavaScript — руками не править.',
   '//! Порядок менять нельзя: номера лежат в сообщениях сети, новое — только в конец.', '', 'use super::Id;', ''];
 for (const b of t.blocks) lines.push(`pub const ${b.name.toUpperCase()}: Id = ${b.id};`);

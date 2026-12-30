@@ -80,7 +80,7 @@ pub fn start(data: Option<&Path>) {
 /// Отчёт для других людей: компьютер, что случилось и журнал этого запуска
 pub fn report(about: &[(String, String)], extra: &str) -> String {
     let text = JOURNAL.get().and_then(|j| j.file.as_ref()).and_then(|f| fs::read_to_string(f).ok()).unwrap_or_default();
-    build(&text, about, extra, &std::env::var("USERNAME").unwrap_or_default())
+    build(&text, about, extra, &std::env::var(if cfg!(windows) { "USERNAME" } else { "USER" }).unwrap_or_default())
 }
 
 fn build(log: &str, about: &[(String, String)], extra: &str, user: &str) -> String {
@@ -106,16 +106,23 @@ fn build(log: &str, about: &[(String, String)], extra: &str, user: &str) -> Stri
     hide(&out, user).lines().map(discreet).collect::<Vec<_>>().join("\n")
 }
 
+/// Откуда начинаются пути к личным папкам в Linux
+const ROOTS: [&str; 5] = ["/home/", "/root/", "/media/", "/mnt/", "/run/"];
+
 /// Отчёт отправляют другим людям: папки этого компьютера и адреса серверов им ни к чему
 fn discreet(line: &str) -> String {
     let b = line.as_bytes();
     let path = (0..b.len()).find(|&i| {
         let disk = b[i].is_ascii_alphabetic() && b.get(i + 1) == Some(&b':') && matches!(b.get(i + 2), Some(b'\\' | b'/'));
-        (disk && (i == 0 || !b[i - 1].is_ascii_alphanumeric())) || b[i..].starts_with(b"\\\\")
+        let start = i == 0 || !b[i - 1].is_ascii_alphanumeric();
+        (disk && start) || b[i..].starts_with(b"\\\\") || (start && ROOTS.iter().any(|r| b[i..].starts_with(r.as_bytes())))
     });
     let mut line = match path {
         // Где путь кончается, по строке не видно: в именах бывают и пробелы, и точки. Поэтому — до последней черты
-        Some(from) => format!("{}…\\{}", &line[..from], &line[line.rfind(['\\', '/']).map_or(from, |i| i + 1)..]),
+        Some(from) => {
+            let slash = if b[from] == b'/' { '/' } else { '\\' };
+            format!("{}…{slash}{}", &line[..from], &line[line.rfind(['\\', '/']).map_or(from, |i| i + 1)..])
+        }
         None => line.to_owned(),
     };
     for (before, after) in PLACES {
@@ -137,7 +144,7 @@ fn mask(address: &str) -> String {
     host.parse::<Ipv4Addr>().map_or_else(|_| format!("***{port}"), |a| format!("{}.***{port}", a.octets()[0]))
 }
 
-/// Имя пользователя Windows в путях — звёздочками: отчёт отправляют другим людям
+/// Имя пользователя в путях — звёздочками: отчёт отправляют другим людям
 fn hide(text: &str, user: &str) -> String {
     if user.is_empty() {
         return text.to_owned();
@@ -149,7 +156,7 @@ fn hide(text: &str, user: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut i = 0;
     while i < chars.len() {
-        let folder = ["users\\\\", "users\\", "users/", "users%5c"].into_iter().map(|f| f.chars().collect::<Vec<_>>());
+        let folder = ["users\\\\", "users\\", "users/", "users%5c", "/home/"].into_iter().map(|f| f.chars().collect::<Vec<_>>());
         let found = folder.into_iter().find(|f| {
             let end = i + f.len() + user.len();
             same(i, f) && same(i + f.len(), &user) && chars.get(end).is_none_or(|c| "\\/%\"':) \n\t".contains(*c))
@@ -193,6 +200,8 @@ mod tests {
                 "[1] Мир не загружен (нет (os error 3)): …\\мир.json",
             ),
             ("Файл: \\\\server\\home\\x y\\w.json. Мир не тронут", "Файл: …\\w.json. Мир не тронут"),
+            ("[1] данные: /home/anna/.local/share/dreamland", "[1] данные: …/dreamland"),
+            ("Файл: /media/диск/мир.json. Мир не тронут", "Файл: …/мир.json. Мир не тронут"),
             ("[1] подключение к 26.10.20.30:25565", "[1] подключение к 26.***:25565"),
             ("[1] подключение к play.example.com", "[1] подключение к ***"),
             (

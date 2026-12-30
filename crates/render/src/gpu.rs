@@ -8,11 +8,13 @@ use std::sync::{Arc, Mutex};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Api {
     Vulkan,
+    /// Только в Windows
     Dx12,
 }
 
 impl Api {
-    pub const ALL: [Self; 2] = [Self::Vulkan, Self::Dx12];
+    /// Что есть в этой системе
+    pub const ALL: &[Self] = if cfg!(windows) { &[Self::Vulkan, Self::Dx12] } else { &[Self::Vulkan] };
 
     pub fn name(self) -> &'static str {
         match self {
@@ -29,11 +31,12 @@ impl Api {
     }
 
     pub fn parse(key: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|a| a.key() == key)
+        Self::ALL.iter().copied().find(|a| a.key() == key)
     }
 
-    pub fn other(self) -> Self {
-        if self == Self::Vulkan { Self::Dx12 } else { Self::Vulkan }
+    /// Запасной; None — в этой системе он один
+    pub fn other(self) -> Option<Self> {
+        Self::ALL.iter().copied().find(|a| *a != self)
     }
 }
 

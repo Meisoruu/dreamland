@@ -76,6 +76,7 @@ impl Talk {
     fn listen(&mut self) {
         for out in self.game.take_out() {
             let (to, m) = match out {
+                Out::Send(_, FromServer::Burn(..)) => continue, // прежняя игра не говорила, сколько горит костёр
                 Out::Send(to, m) => {
                     if let FromServer::Welcome(w) = &m
                         && let Some(key) = &w.resume
@@ -214,8 +215,8 @@ fn check(name: &str) {
     // «diamond» был выдуманным предметом
     let now = run
         .to_string()
-        .replace("\"v\":30,", "\"v\":31,")
-        .replace("у сервера 30", "у сервера 31")
+        .replace("\"v\":30,", "\"v\":32,")
+        .replace("у сервера 30", "у сервера 32")
         .replace("\"id\":\"diamond\"", "\"id\":\"нет такого\"");
     let run: Value = serde_json::from_str(&now).expect("разговор");
     assert!(replay(&run), "ответы разошлись");

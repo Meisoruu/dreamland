@@ -1,12 +1,13 @@
 //! dreamland на Rust: окно, видеокарта, клавиши и мышь. Сама игра — в `dreamland-client`.
 //!
 //! Без параметров открывает игру. Остальное — для разработчика:
-//!   --vulkan, --dx12        каким интерфейсом рисовать; без ключа — как в настройках
+//!   --vulkan, --dx12        каким интерфейсом рисовать; без ключа — как в настройках. В Linux есть только Vulkan
 //!   --window 1280x800       размер окна; --full — во весь экран
 //!   --check                 сразу начать проверку FPS, отчёт — в вывод, потом закрыться
-//!   --play записка.txt      игра без окна, снимки — рядом с запиской (см. play.rs); --software — программная карта
+//!   --play записка.txt      игра без окна, снимки — рядом с запиской (см. play.rs)
 //!   --cow [папка]           просмотрщик коровы: клипы, лица, скелет; в папке — Cow.blend и GIF автора для сравнения
 //!   --cards                 видеокарты через оба интерфейса
+//!   --software              рисовать процессором, без видеокарты; то же — переменная KUBOMIR_SOFTWARE
 //!   --lose, --quit <с>      нарочно терять видеокарту, закрыться через столько секунд
 //!   --fall <с>              нарочно упасть, как падают драйверы
 //!   --licenses <файл>       записать тексты лицензий
@@ -64,7 +65,13 @@ fn data_folder() -> Result<PathBuf, String> {
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         return Ok(exe.with_file_name("dreamland-проба"));
     }
-    Ok(PathBuf::from(std::env::var_os("APPDATA").ok_or("Windows не сказала, где хранить данные")?).join("Kubomir"))
+    if cfg!(windows) {
+        return Ok(PathBuf::from(std::env::var_os("APPDATA").ok_or("Windows не сказала, где хранить данные")?).join("Kubomir"));
+    }
+    // Та же папка, что у лаунчера для Linux
+    let given = |key: &str| std::env::var_os(key).map(PathBuf::from).filter(|p| p.is_absolute());
+    let shared = given("XDG_DATA_HOME").or_else(|| given("HOME").map(|h| h.join(".local/share")));
+    Ok(shared.ok_or("система не сказала, где хранить данные: нет переменной HOME")?.join("dreamland"))
 }
 
 /// Класс окна: по нему второй запуск находит первое. Разным папкам данных — разные окна
@@ -86,7 +93,7 @@ fn own_skin(data: &Path) -> Option<String> {
 fn run() -> Result<(), String> {
     let mut args = Args { rest: std::env::args().skip(1).collect() };
     if args.flag("--cards") {
-        for api in Api::ALL {
+        for &api in Api::ALL {
             for c in gpu::cards(api).iter().filter(|c| c.kind != Kind::Software) {
                 println!("{}: {c}", api.name());
             }
@@ -96,7 +103,7 @@ fn run() -> Result<(), String> {
     if let Some(file) = args.take("--licenses") {
         return std::fs::write(&file, LICENSES).map_err(|e| format!("{file}: {e}"));
     }
-    let asked = [("--dx12", Api::Dx12), ("--vulkan", Api::Vulkan)].into_iter().filter(|(k, _)| args.flag(k)).map(|a| a.1).last();
+    let asked = Api::ALL.iter().copied().rev().filter(|a| args.flag(&format!("--{}", a.key()))).last();
     let (note, second) = (args.take("--play"), args.flag(window::SECOND));
     if note.is_some() && std::env::var_os("KUBOMIR_DATA_DIR").is_none() {
         return Err("игре по записке нужна своя папка данных: KUBOMIR_DATA_DIR".into());
@@ -137,10 +144,11 @@ fn run() -> Result<(), String> {
         shell.mourn();
     }
     let wanted = asked.or_else(|| Api::parse(shell.memory.settings.api)).unwrap_or(Api::Vulkan);
+    let software = args.flag("--software") || std::env::var_os("KUBOMIR_SOFTWARE").is_some();
     if let Some(path) = note {
         let text = std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
         let folder = Path::new(&path).parent().unwrap_or(Path::new(".")).to_owned();
-        print!("{}", play::run(&text, &folder, shell, &data, wanted, args.flag("--software"))?);
+        print!("{}", play::run(&text, &folder, shell, &data, wanted, software)?);
         return Ok(());
     }
     let (api, marker) = Marker::choose(&data, wanted);
@@ -162,6 +170,7 @@ fn run() -> Result<(), String> {
         quit: number(args.take("--quit")),
         fall: number(args.take("--fall")),
         free: asked.is_none(),
+        software,
     };
     window::run(options, marker, shell)
 }

@@ -15,5 +15,9 @@ glam.workspace = true
 pollster.workspace = true
 wgpu.workspace = true
 
+# DirectX 12 — только с вшитым компилятором DXC
+[target."cfg(windows)".dependencies]
+wgpu = { workspace = true, features = ["dx12", "static-dxc"] }
+
 [lints]
 workspace = true

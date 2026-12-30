@@ -1,10 +1,10 @@
-// Переписать THIRD-PARTY.md по `cargo metadata`: что попадает в программу для Windows и под какой лицензией,
+// Переписать THIRD-PARTY.md по `cargo metadata`: что попадает в программу для Windows и для Linux и под какой лицензией,
 // и собрать тексты лицензий в crates/app/data/licenses.txt — он вшит в программу.
 //   node tools/licenses.mjs
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-const meta = JSON.parse(execFileSync('cargo', ['metadata', '--format-version', '1', '--filter-platform', 'x86_64-pc-windows-msvc'], { maxBuffer: 1 << 28 }));
+const meta = JSON.parse(execFileSync('cargo', ['metadata', '--format-version', '1', '--filter-platform', 'x86_64-pc-windows-msvc', '--filter-platform', 'x86_64-unknown-linux-gnu'], { maxBuffer: 1 << 28 }));
 const packages = new Map(meta.packages.map((p) => [p.id, p]));
 const nodes = new Map(meta.resolve.nodes.map((n) => [n.id, n]));
 const ours = new Set(meta.workspace_members);
@@ -24,9 +24,11 @@ const bad = list.filter((p) => !p.license || !fine(p.license));
 const rows = list.map((p) => `| ${p.name} | ${p.version} | ${p.license ?? 'не указана'} | ${p.repository ?? ''} |`);
 fs.writeFileSync('THIRD-PARTY.md', `# Чужие библиотеки
 
-Составлено командой \`node tools/licenses.mjs\` по \`cargo metadata\`: всё, что вшивается в программу для Windows. Лицензии с выбором («OR») берём по разрешающей: MIT, Apache-2.0, BSD, Zlib и подобные. Кода под GPL и LGPL нет.
+Составлено командой \`node tools/licenses.mjs\` по \`cargo metadata\`: всё, что вшивается в программу для Windows и для Linux. Лицензии с выбором («OR») берём по разрешающей: MIT, Apache-2.0, BSD, Zlib и подобные. Кода под GPL и LGPL нет.
 
-Кроме библиотек из таблицы в программу вшит компилятор шейдеров DirectX Shader Compiler (Microsoft, лицензия University of Illinois / NCSA, https://github.com/microsoft/DirectXShaderCompiler): его готовую сборку приносит \`mach-dxcompiler-rs\`. Этот пакет взят в папку \`vendor\` с одной правкой: архив скачивается один раз и сверяется по отпечатку. Шрифт Segoe UI не вшит: программа читает его из Windows.
+Кроме библиотек из таблицы в программу для Windows вшит компилятор шейдеров DirectX Shader Compiler (Microsoft, лицензия University of Illinois / NCSA, https://github.com/microsoft/DirectXShaderCompiler): его готовую сборку приносит \`mach-dxcompiler-rs\`. Этот пакет взят в папку \`vendor\` с одной правкой: архив скачивается один раз и сверяется по отпечатку. Шрифт Segoe UI не вшит: программа читает его из Windows. В программу для Linux вшиты свободные шрифты Noto Sans, Noto Sans Mono (SIL Open Font License 1.1) и DejaVu Sans (своя свободная лицензия): \`crates/client/fonts\`.
+
+Лаунчер для Linux — это Electron (MIT) с Chromium внутри: их лицензии лежат в самом лаунчере, файлы \`LICENSE\` и \`LICENSES.chromium.html\`.
 
 Тексты лицензий вшиты в программу (\`crates/app/data/licenses.txt\`): \`dreamland.exe --licenses файл.txt\` запишет их, тот же файл лежит рядом с готовой сборкой.
 
@@ -48,7 +50,8 @@ for (const p of list) {
 }
 // В пакете текста нет: пишем, кто автор и под какой лицензией, а сами тексты MIT и Apache есть в этом же файле
 const plain = silent.map((p) => `${p.name} ${p.version} — ${p.license}; ${p.authors.map((a) => a.replace(/\s*<[^>]*>/, '')).join(', ') || 'авторы проекта'}; ${p.repository ?? ''}`);
-const extra = [['dreamland', 'reference/LICENSE'], ['three.js (клиент для телефона)', 'reference/node_modules/three/LICENSE'], ['Звуки и музыка', 'crates/audio/data/CREDITS.md'], ['DirectX Shader Compiler', 'vendor/dxc/LICENSE.TXT']];
+const extra = [['dreamland', 'reference/LICENSE'], ['three.js (клиент для телефона)', 'reference/node_modules/three/LICENSE'], ['Звуки и музыка', 'crates/audio/data/CREDITS.md'], ['DirectX Shader Compiler (игра для Windows)', 'vendor/dxc/LICENSE.TXT'],
+  ['Шрифты Noto Sans и Noto Sans Mono (игра для Linux)', 'crates/client/fonts/Noto-OFL.txt'], ['Шрифт DejaVu Sans (игра для Linux)', 'crates/client/fonts/DejaVu-LICENSE.txt']];
 const line = '='.repeat(100);
 const parts = [
   'dreamland: лицензии игры и всего, что в неё вшито.\n',

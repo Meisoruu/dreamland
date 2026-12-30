@@ -266,7 +266,11 @@ pub fn key_label(key: &str, short: bool) -> String {
 /// Почему эту клавишу нельзя назначить действию; None — можно
 pub fn refusal(id: &str, key: &str) -> Option<&'static str> {
     if key.contains("Meta") {
-        return Some("Клавишу Windows занимает сама система. Выберите другую.");
+        return Some(if cfg!(windows) {
+            "Клавишу Windows занимает сама система. Выберите другую."
+        } else {
+            "Клавишу Super занимает сама система. Выберите другую."
+        });
     }
     let code = key.rsplit('+').next().unwrap_or(key);
     let mouse = code.starts_with("Mouse") || code.starts_with("Wheel");

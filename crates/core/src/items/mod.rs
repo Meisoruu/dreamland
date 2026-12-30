@@ -9,7 +9,7 @@ pub mod using;
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-use crate::blocks::{Id, TABLE, land, placeable, roots, tables};
+use crate::blocks::{Id, TABLE, land, logs, placeable, roots, tables};
 use crate::math::Mulberry32;
 use crate::survival::SURVIVAL;
 use gear::GEAR;
@@ -170,7 +170,7 @@ impl Item {
             },
             None => match &t.home[id as usize] {
                 Some(h) => h.item,
-                None if placeable(id) || roots::is_roots(id) => name_of(id),
+                None if placeable(id) || roots::is_roots(id) || logs::upright(id).is_some() => name_of(id),
                 None => return None,
             },
         };
@@ -327,9 +327,10 @@ fn build() -> List {
     List { items, by_name }
 }
 
-/// Имя блока для правил: разновидности (двери, корешки на стене) считаются одним и тем же
+/// Имя блока для правил: разновидности (двери, корешки на стене, лежачие брёвна) считаются одним и тем же
 pub fn name_of(id: Id) -> &'static str {
     let t = tables();
+    let id = logs::upright(id).unwrap_or(id);
     match t.home.get(id as usize) {
         Some(Some(h)) => h.item,
         _ if roots::is_roots(id) => "roots",

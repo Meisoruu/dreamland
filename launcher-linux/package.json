@@ -1,0 +1,10 @@
+{
+  "name": "dreamland-launcher",
+  "productName": "dreamland Launcher",
+  "version": "1.0.0",
+  "description": "Launcher for dreamland on Linux",
+  "author": "dreamland",
+  "license": "MIT",
+  "main": "main.js",
+  "private": true
+}

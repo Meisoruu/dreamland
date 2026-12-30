@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=dreamland Launcher
+Name[ru]=Лаунчер dreamland
+Comment=Launcher for the voxel game dreamland
+Comment[ru]=Лаунчер воксельной игры dreamland
+Exec=AppRun %U
+Icon=dreamland-launcher
+Categories=Game;
+StartupWMClass=dreamland Launcher
+Terminal=false

@@ -81,11 +81,20 @@ pub struct Spawn {
     pub z: f64,
 }
 
-/// Готовый чанк: блоки и наибольшая занятая высота
+/// Готовый чанк: блоки, наибольшая занятая высота и огни слабее обычного
 #[derive(Clone)]
 pub struct Chunk {
     pub data: Box<Blocks>,
     pub max_y: i32,
+    /// Номер клетки и уровень её света: догорающие костры. Обычно пусто
+    pub dim: Vec<(u16, u8)>,
+}
+
+impl Chunk {
+    /// Уровень света этой клетки, если он слабее обычного
+    pub fn dimmed(&self, i: usize) -> Option<u8> {
+        self.dim.iter().find(|d| usize::from(d.0) == i).map(|d| d.1)
+    }
 }
 
 type PlanKey = (Place, i32, i32);
@@ -277,7 +286,7 @@ impl Generator {
                 }
             }
         }
-        Chunk { data, max_y: max_y.min(HEIGHT as i32 - 1) }
+        Chunk { data, max_y: max_y.min(HEIGHT as i32 - 1), dim: Vec::new() }
     }
 
     /// Земля одного столбца от коренной породы до воды, с пещерами

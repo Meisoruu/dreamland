@@ -315,6 +315,14 @@ pub const LILY_PAD: Id = 308;
 pub const POT_5: Id = 309;
 pub const POT_6: Id = 310;
 pub const DIAMOND_ORE: Id = 311;
+pub const LOG_X: Id = 312;
+pub const LOG_Z: Id = 313;
+pub const BIRCH_LOG_X: Id = 314;
+pub const BIRCH_LOG_Z: Id = 315;
+pub const SPRUCE_LOG_X: Id = 316;
+pub const SPRUCE_LOG_Z: Id = 317;
+pub const ACACIA_LOG_X: Id = 318;
+pub const ACACIA_LOG_Z: Id = 319;
 
 /// Плитки атласа
 pub mod tile {

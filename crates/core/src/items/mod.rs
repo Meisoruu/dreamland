@@ -57,6 +57,16 @@ impl Tier {
             Self::Stone => "stone",
         }
     }
+
+    /// Ступень: чем выше, тем больше руд поддаётся и тем сильнее удар
+    pub fn level(self) -> i32 {
+        match self {
+            Self::Wood => 0,
+            Self::Stone => 1,
+            Self::Iron => 2,
+            Self::Diamond => 3,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -346,6 +356,23 @@ struct Digging {
     tool: Option<ToolKind>,
     /// Без инструмента ломается долго и ничего не даёт
     needs: bool,
+    /// Самый слабый подходящий инструмент; тот, что слабее, не лучше голой руки
+    tier: Tier,
+}
+
+/// Какая кирка нужна блоку: железо — от каменной, глубокие руды — от железной
+fn ore_tier(name: &str) -> Tier {
+    match name {
+        "iron_ore" => Tier::Stone,
+        "gold_ore" | "diamond_ore" | "abyss_ore" => Tier::Iron,
+        _ => Tier::Wood,
+    }
+}
+
+impl Digging {
+    fn suits(&self, tool: Tool) -> bool {
+        self.tool == Some(tool.kind) && tool.tier.level() >= self.tier.level()
+    }
 }
 
 static DIGGING: LazyLock<[Digging; TABLE]> = LazyLock::new(|| {
@@ -374,7 +401,7 @@ static DIGGING: LazyLock<[Digging; TABLE]> = LazyLock::new(|| {
     ];
     std::array::from_fn(|i| {
         let id = i as Id;
-        let none = Digging { hard: None, tool: None, needs: false };
+        let none = Digging { hard: None, tool: None, needs: false, tier: Tier::Wood };
         let Some(block) = tables().blocks.get(i) else { return none };
         let name = name_of(id);
         if let Some(h) = &tables().home[i] {
@@ -386,17 +413,17 @@ static DIGGING: LazyLock<[Digging; TABLE]> = LazyLock::new(|| {
             } else {
                 0.7
             };
-            return Digging { hard: Some(hard), tool: Some(if stone { Pickaxe } else { Axe }), needs: false };
+            return Digging { hard: Some(hard), tool: Some(if stone { Pickaxe } else { Axe }), ..none };
         }
         if let Some(&(_, hard, tool)) = base.iter().find(|b| b.0 == name) {
-            return Digging { hard: Some(hard), tool, needs: matches!(name, "stone" | "coal_ore" | "mossy_stone") };
+            return Digging { hard: Some(hard), tool, needs: matches!(name, "stone" | "coal_ore" | "mossy_stone"), ..none };
         }
         if let Some(g) = land::GROUNDS.iter().find(|g| g.name == name) {
-            return Digging { hard: Some(g.hard), tool: g.tool, needs: false };
+            return Digging { hard: Some(g.hard), tool: g.tool, ..none };
         }
         if crate::blocks::is_cave(&block.name) && !block.name.starts_with("lava") {
             let hard = if name.ends_with("_ore") { 2.4 } else { 1.6 };
-            return Digging { hard: Some(hard), tool: Some(Pickaxe), needs: true };
+            return Digging { hard: Some(hard), tool: Some(Pickaxe), needs: true, tier: ore_tier(name) };
         }
         none
     })
@@ -422,7 +449,7 @@ pub fn break_time(id: Id, item: Option<Item>) -> f64 {
     let Some(hard) = d.hard else { return f64::INFINITY };
     let base = hard * HAND_TIME;
     match item.and_then(Item::tool) {
-        Some(tool) if d.tool == Some(tool.kind) => base / tool.speed,
+        Some(tool) if d.suits(tool) => base / tool.speed,
         _ if d.needs => base * NO_TOOL_PENALTY,
         _ => base,
     }
@@ -431,7 +458,7 @@ pub fn break_time(id: Id, item: Option<Item>) -> f64 {
 /// Подходит ли инструмент к блоку (для износа и подсказок)
 pub fn right_tool(id: Id, item: Option<Item>) -> bool {
     let tool = item.and_then(Item::tool);
-    tool.is_some_and(|t| DIGGING.get(id as usize).is_some_and(|d| d.tool == Some(t.kind)))
+    tool.is_some_and(|t| DIGGING.get(id as usize).is_some_and(|d| d.suits(t)))
 }
 
 /// Из какой доли листьев выпадает саженец
@@ -519,13 +546,7 @@ pub fn attack_damage(item: Option<Item>) -> i32 {
         ToolKind::Axe => 4,
         ToolKind::Hoe | ToolKind::Shears | ToolKind::Blade => 1,
     };
-    let better = match tool.tier {
-        Tier::Diamond => 3,
-        Tier::Iron => 2,
-        Tier::Stone => 1,
-        Tier::Wood => 0,
-    };
-    tool.damage.unwrap_or(base + better)
+    tool.damage.unwrap_or(base + tool.tier.level())
 }
 
 /// Где в рецепте булыжник, годится и цельный камень, где бревно или песок — любая порода и любой цвет

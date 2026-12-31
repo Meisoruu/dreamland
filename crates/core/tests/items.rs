@@ -146,6 +146,12 @@ fn digging_matches() {
     for (id, row) in list(&want["drops"]).iter().enumerate() {
         let id = id as Id;
         for (&tool, cell) in tools.iter().zip(list(row)) {
+            // Прежняя игра давала любую руду любой кирке; теперь слабая кирка не лучше руки
+            let weak = matches!(
+                (items::name_of(id), tool.map_or("", Item::name)),
+                ("iron_ore" | "gold_ore" | "abyss_ore", "wood_pickaxe") | ("gold_ore" | "abyss_ore", "stone_pickaxe")
+            );
+            let cell = if weak { &row[0] } else { cell };
             let what = format!("{} · {}", items::name_of(id), tool.map_or("рука", Item::name));
             let time = break_time(id, tool);
             assert_eq!(if time.is_infinite() { json!("inf") } else { json!(time) }.as_f64(), cell[0].as_f64(), "{what}");
@@ -370,7 +376,6 @@ fn use_button_matches() {
 /// Алмазные инструменты: втрое прочнее каменных, быстрее железных. Руду, как и любую другую, берёт всякая кирка
 #[test]
 fn diamond_tools_are_the_best() {
-    use dreamland_core::blocks::DIAMOND_ORE;
     let tool = |name: &str| Item::of(name).info().tool.unwrap();
     for kind in ["pickaxe", "axe", "shovel", "hoe", "sword"] {
         let [stone, iron, gem] = ["stone", "iron", "diamond"].map(|m| format!("{m}_{kind}"));
@@ -378,10 +383,33 @@ fn diamond_tools_are_the_best() {
         assert!(attack_damage(Some(Item::of(&gem))) > attack_damage(Some(Item::of(&iron))) || kind == "hoe", "{kind}");
         assert!(kind == "sword" || tool(&gem).speed > tool(&iron).speed, "{kind}");
     }
+}
+
+/// Железо берёт кирка от каменной, золото, алмазы и ночную руду — от железной; уголь, медь и камень — любая
+#[test]
+fn deep_ores_need_a_strong_pickaxe() {
+    use dreamland_core::blocks::tables;
     let mut r = Mulberry32::new(1);
-    let mut out =
-        |tool: &str| drops(DIAMOND_ORE, Some(Item::of(tool)), &mut r).iter().map(|s| (s.item.name(), s.n)).collect::<Vec<_>>();
-    assert_eq!(out("stone_pickaxe"), [("diamond", 1)]);
+    let kinds = ["wood_pickaxe", "stone_pickaxe", "iron_pickaxe", "diamond_pickaxe"];
+    for (ore, out, first) in [
+        ("stone", "cobblestone", 0),
+        ("coal_ore", "coal", 0),
+        ("copper_ore", "copper_ore", 0),
+        ("iron_ore", "iron_ore", 1),
+        ("gold_ore", "gold_ore", 2),
+        ("diamond_ore", "diamond", 2),
+        ("abyss_ore", "abyss_ore", 2),
+    ] {
+        let id = tables().id(ore).unwrap();
+        for (i, name) in kinds.iter().enumerate() {
+            let (pick, good) = (Some(Item::of(name)), i >= first);
+            assert_eq!(right_tool(id, pick), good, "{ore} · {name}");
+            assert_eq!(break_time(id, pick) < break_time(id, None), good, "{ore} · {name}");
+            let want = if good { vec![Stack::of(out, 1)] } else { vec![] };
+            assert_eq!(drops(id, pick, &mut r), want, "{ore} · {name}");
+        }
+        assert!(drops(id, Some(Item::of("diamond_axe")), &mut r).is_empty(), "{ore}: не кирка");
+    }
 }
 
 /// Саженец выпадает из листвы своей породы, редко, но палки и яблоки от этого реже не стали

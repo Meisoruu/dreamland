@@ -154,7 +154,7 @@ pub struct Menu {
     pub page: Page,
     root: PathBuf,
     pub nick: Field,
-    front: Front,
+    pub front: Front,
     /// Когда выехала панель и какая ещё уезжает
     opened: f64,
     leaving: Option<(Page, f64)>,

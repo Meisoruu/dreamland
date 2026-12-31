@@ -1,5 +1,22 @@
 [
   {
+    "version": "2.6.0",
+    "en": [
+      "Pickaxes now differ in what they can mine. A wooden one takes stone, coal and copper; a stone one also takes iron; iron and diamond ones take everything, including gold, diamonds and night ore.",
+      "Ore broken with a pickaxe that is too weak gives nothing, so check what you are holding.",
+      "Shearing a sheep now gives two or three wool, never one.",
+      "The main menu shows the face of your skin next to your name.",
+      "Versions 2.6.0 and 2.5.0 can play together online. The rules for ores and wool are those of the version that hosts the world."
+    ],
+    "ru": [
+      "Кирки теперь различаются по силе. Деревянная берёт камень, уголь и медь, каменная — ещё и железо, железная и алмазная — всё, включая золото, алмазы и ночную руду.",
+      "Из руды, сломанной слишком слабой киркой, ничего не выпадает: проверьте, что у вас в руке.",
+      "Со стрижки овцы теперь выпадает две или три шерсти, одна — никогда.",
+      "В главном меню рядом с ником — лицо вашего скина.",
+      "Версии 2.6.0 и 2.5.0 могут играть по сети вместе. Правила руды и шерсти — той версии, в которой открыт мир."
+    ]
+  },
+  {
     "version": "2.5.0",
     "en": [
       "New main menu: a landscape in the background, a new logo and panels that slide in with a gust of wind.",

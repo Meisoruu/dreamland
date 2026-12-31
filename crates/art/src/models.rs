@@ -402,6 +402,18 @@ pub fn fill_skin(skin: &mut Picture) {
     }
 }
 
+/// Лицо 8 × 8 — значок рядом с ником; второй слой (волосы, очки) поверх первого
+pub fn face(skin: &Picture) -> Picture {
+    let mut out = Picture::new(8, 8);
+    for (x, y) in (0..8).flat_map(|y| (0..8).map(move |x| (x, y))) {
+        let (under, over) = (skin.at(8 + x, 8 + y), skin.at(40 + x, 8 + y));
+        let a = u32::from(over[3]);
+        let mix = |i: usize| ((u32::from(over[i]) * a + u32::from(under[i]) * (255 - a) + 127) / 255) as u8;
+        out.set(x, y, [mix(0), mix(1), mix(2), 255]);
+    }
+    out
+}
+
 /// Скин из файла: PNG 64 × 64
 pub fn read_skin(bytes: &[u8]) -> Option<Picture> {
     read_png(bytes).filter(|p| (p.width, p.height) == (64, 64))
@@ -540,4 +552,21 @@ pub fn card() -> Mesh {
     let uv = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]];
     m.quad([[-0.5, 0.5, 0.0], [0.5, 0.5, 0.0], [-0.5, -0.5, 0.0], [0.5, -0.5, 0.0]], uv, [1.0; 3]);
     m
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn face_takes_both_layers() {
+        let mut skin = default_skin([9; 3]);
+        let bare = face(&skin);
+        assert_eq!((bare.width, bare.height), (8, 8));
+        assert_eq!((bare.at(2, 4), bare.at(5, 7)), (skin.at(10, 12), skin.at(13, 15)));
+        skin.set(42, 12, [200, 0, 0, 255]);
+        skin.set(43, 12, [255, 255, 255, 0]);
+        let worn = face(&skin);
+        assert_eq!((worn.at(2, 4), worn.at(3, 4)), ([200, 0, 0, 255], bare.at(3, 4)));
+    }
 }

@@ -4,7 +4,7 @@ use dreamland_core::blocks::{DIRT, GRASS};
 use dreamland_core::config::{DAY_LENGTH, PLAYER_HALF_W as W, body_height};
 use dreamland_core::items::gear::softened;
 use dreamland_core::items::{Item, Stack, attack_damage};
-use dreamland_core::math::{Point, cents, clamp, cos, hypot, hypot2, sin};
+use dreamland_core::math::{Mulberry32, Point, cents, clamp, cos, hypot, hypot2, sin};
 use dreamland_core::mobs::enemies::{Difficulty, Kind};
 use dreamland_core::mobs::sheep::Watcher;
 use dreamland_core::mobs::sheep::faces::Face;
@@ -53,6 +53,11 @@ fn nearest(p: Point, lo: Point, hi: Point) -> Point {
 
 fn is_tool(item: Option<Item>) -> bool {
     item.is_some_and(|i| i.tool().is_some())
+}
+
+/// Сколько шерсти даёт стрижка: две или три, поровну
+fn fleece(random: &mut Mulberry32) -> u32 {
+    2 + random.below(2) as u32
 }
 
 impl Game {
@@ -306,7 +311,7 @@ impl Game {
         let cell = cell_of(a.body.pos());
         self.flock.set_state(sheep, "stretch", None, &mut self.random);
         self.flock.set_face(sheep, Some(Face::Surprised), 1.5, now);
-        let n = 1 + self.random.below(3) as u32;
+        let n = if self.land.old_rules { 1 + self.random.below(3) as u32 } else { fleece(&mut self.random) };
         self.drop_at(cell, &[Stack::of("wool", n)]);
         self.around_cell(cell, FromServer::HomeFx(cell, "shear"));
         self.dirty();
@@ -338,5 +343,18 @@ impl Game {
             let n = 1 + u32::from(self.random.next() < 0.5);
             self.drop_at(cell, &[Stack::of("wool", n)]);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shearing_gives_two_or_three() {
+        let mut r = Mulberry32::new(7);
+        let mut got = [0; 5];
+        (0..10_000).for_each(|_| got[fleece(&mut r) as usize] += 1);
+        assert!(got[0] + got[1] + got[4] == 0 && (4700..5300).contains(&got[2]), "{got:?}");
     }
 }

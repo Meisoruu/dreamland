@@ -273,7 +273,6 @@ pub enum Sign {
     Settings,
     Quit,
     Pencil,
-    Face,
     // Из клеток, для паузы и списка миров
     Play,
     Gear,
@@ -405,7 +404,7 @@ fn tiles(rows: &[&str], w: u32, h: u32) -> Picture {
 
 type Points = &'static [[f32; 2]];
 
-/// Значок белым; куб и лицо — цветные
+/// Значок белым; куб — цветной
 pub fn sign(s: Sign, w: u32, h: u32) -> Picture {
     const WHITE: u32 = 0xff_ffff;
     const GEAR: Points = &[
@@ -470,7 +469,7 @@ pub fn sign(s: Sign, w: u32, h: u32) -> Picture {
             (&[[2., 11.], [10., 3.], [13., 6.], [5., 14.], [2., 14.]], WHITE),
             (&[[11., 2.], [13., 0.], [16., 3.], [14., 5.]], WHITE),
         ],
-        _ => return sample(w, h, [0.0, 0.0, 8.0, 8.0], face),
+        Sign::Play | Sign::Gear | Sign::Computers | Sign::Door => &[], // из клеток, выше
     };
     sample(w, h, [0.0, 0.0, 16.0, 16.0], |x, y| {
         if s == Sign::Settings && (x - 8.0).hypot(y - 8.0) < 3.0 {
@@ -478,18 +477,6 @@ pub fn sign(s: Sign, w: u32, h: u32) -> Picture {
         }
         shapes.iter().rev().find(|(p, _)| within(p, x, y)).map(|s| hex(s.1))
     })
-}
-
-fn face(x: f32, y: f32) -> Option<[u8; 3]> {
-    const ROWS: [&[u8; 8]; 8] =
-        [b"hhhhhhhh", b"hhhhhhhh", b"hhbbhhhh", b"hssshssh", b"hsessesh", b"bsessesb", b"bssssssb", b"bssmmssb"];
-    Some(hex(match ROWS[(y as usize).min(7)][(x as usize).min(7)] {
-        b'h' => 0x48_2e20,
-        b's' => 0xed_bc90,
-        b'e' => 0x27_1c18,
-        b'm' => 0xad_684c,
-        _ => 0xb4_8560,
-    }))
 }
 
 fn within(points: Points, x: f32, y: f32) -> bool {

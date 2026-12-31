@@ -3,6 +3,7 @@
 use std::sync::mpsc::{Receiver, channel};
 
 use dreamland_art::front::{LOGO, Sign, haze, label, label_width, logo, photo, shadow, sign};
+use dreamland_art::models;
 use dreamland_art::paper::Spot;
 use dreamland_art::shelf::Picture;
 use dreamland_core::config::VERSION;
@@ -45,6 +46,8 @@ type Shot = (usize, u32);
 
 #[derive(Default)]
 pub struct Front {
+    /// Лицо своего скина; задаётся до первого кадра
+    pub face: Option<Picture>,
     /// Подсвеченная кнопка и насколько каждая сдвинута
     index: usize,
     shifts: [f32; 5],
@@ -243,7 +246,7 @@ impl Front {
         ui.unfade();
         if away < 1.0 {
             ui.fade(1.0 - away);
-            if profile(ui, nick, h * if tall { 0.03 } else { 0.05 } - 16.0 * away) {
+            if profile(ui, nick, self.face.as_ref(), h * if tall { 0.03 } else { 0.05 } - 16.0 * away) {
                 choice = Some(Choice::Profile);
             }
             ui.unfade();
@@ -306,11 +309,9 @@ fn draw_logo(ui: &mut Ui, area: Area) {
 fn picture(ui: &mut Ui, what: Sign, area: Area) {
     let Some(spot) = ui.stored(what, dots(ui, area), |w, h| sign(what, w, h)) else { return };
     let [x, y, w, h] = area;
-    if what != Sign::Face {
-        ui.turned(spot, [x + 1.0, y + 2.0, w, h], 0.0, Some(rgba(0, 0.467)));
-    }
+    ui.turned(spot, [x + 1.0, y + 2.0, w, h], 0.0, Some(rgba(0, 0.467)));
     match what {
-        Sign::Face | Sign::Single => ui.picture(spot, area, false),
+        Sign::Single => ui.picture(spot, area, false),
         _ => ui.turned(spot, area, 0.0, Some(CREAM)),
     }
 }
@@ -323,8 +324,8 @@ pub fn words(ui: &mut Ui, text: &'static str, area: Area) {
     ui.turned(spot, area, 0.0, Some(CREAM));
 }
 
-/// Кнопка с ником справа вверху
-fn profile(ui: &mut Ui, nick: &str, top: f32) -> bool {
+/// Кнопка с лицом и ником справа вверху
+fn profile(ui: &mut Ui, nick: &str, own: Option<&Picture>, top: f32) -> bool {
     let em = (ui.size[0] * 0.015).clamp(15.0, 26.0);
     let f = font(em, 700, CREAM, DARK);
     let nick = if nick.is_empty() { "Игрок" } else { nick };
@@ -337,7 +338,13 @@ fn profile(ui: &mut Ui, nick: &str, top: f32) -> bool {
     plate(ui, area, if lit { LIT } else { (rgba(0x11_2d23, 0.95), rgba(0x11_2d23, 0.95)) }, lit, true);
     let x = area[0] + 2.0 + 0.85 * em;
     let middle = top + h / 2.0;
-    picture(ui, Sign::Face, [x, middle - face / 2.0, face, face]);
+    // Без своего скина — тот, в котором игрока видят другие; точки скина все одного размера
+    let side = (face * ui.scale / 8.0).round().max(1.0) * 8.0 / ui.scale;
+    let make = |_, _| own.cloned().unwrap_or_else(|| models::face(&models::default_skin(models::nick_color(nick))));
+    if let Some(spot) = ui.stored("лицо", [8, 8], make) {
+        let shift = (face - side) / 2.0;
+        ui.picture(spot, [x + shift, middle - side / 2.0, side, side], true);
+    }
     ui.label([x + face + gap, top, text + 1.0, h], nick, &f, To::Left);
     picture(ui, Sign::Pencil, [x + face + 2.0 * gap + text, middle - pen / 2.0, pen, pen]);
     t.click

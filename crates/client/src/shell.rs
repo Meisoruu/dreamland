@@ -8,8 +8,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread::{self, JoinHandle};
 
-use dreamland_art::preview;
 use dreamland_art::shelf::Picture;
+use dreamland_art::{models, preview};
+use dreamland_core::base64;
 use dreamland_core::protocol::Address;
 use dreamland_core::protocol::from_server::{FromServer, Welcome};
 use dreamland_server::game::Options;
@@ -136,7 +137,7 @@ pub struct Shell {
     /// Название мира, которое спросили у компьютера друга
     naming: Option<Receiver<String>>,
     /// Свой скин, PNG в base64
-    pub skin: Option<String>,
+    skin: Option<String>,
     pub bench: Option<Check>,
     /// Просмотрщик коровы вместо игры
     pub studio: Option<Studio>,
@@ -231,6 +232,13 @@ impl Shell {
             memory,
             tick: 0,
         }
+    }
+
+    /// Свой скин, PNG в base64
+    pub fn wear(&mut self, skin: Option<String>) {
+        let own = skin.as_deref().and_then(base64::decode).and_then(|b| models::read_skin(&b));
+        self.menu.front.face = own.map(|p| models::face(&p));
+        self.skin = skin;
     }
 
     // --- Клавиши и мышь ---

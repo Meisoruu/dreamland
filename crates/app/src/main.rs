@@ -136,7 +136,7 @@ fn run() -> Result<(), String> {
 
     let bind = std::env::var("KUBOMIR_BIND").ok().and_then(|v| v.parse().ok()).unwrap_or(Ipv4Addr::UNSPECIFIED);
     let mut shell = Shell::new(&data, std::env::var("KUBOMIR_NICK").ok(), system::work_in_background, bind);
-    shell.skin = own_skin(&data);
+    shell.wear(own_skin(&data));
     if let Some(folder) = cow {
         shell.studio = Some(Studio::new(folder));
     }

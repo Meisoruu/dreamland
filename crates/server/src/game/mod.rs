@@ -14,10 +14,12 @@ mod items;
 mod login;
 mod moves;
 mod needs;
+mod saplings;
 mod session;
 
 use std::collections::BTreeMap;
 
+use dreamland_core::blocks::saplings::is_sapling;
 use dreamland_core::blocks::shapes::{Aabb, Blocks, World, intersects};
 use dreamland_core::blocks::{Id, tables};
 use dreamland_core::config::{CHUNK, HEIGHT, TICK_RATE, WORLD_LIMIT};
@@ -148,6 +150,7 @@ pub struct Game {
     enemies: Enemies,
     homes: homes::Homes,
     farm: farm::Farm,
+    saplings: saplings::Saplings,
     stock: Stock,
     fires: needs::Fires,
 }
@@ -158,6 +161,7 @@ impl Game {
         world.pvp.get_or_insert(true);
         world.thirst.get_or_insert(true);
         let saved = |key: &str| world.level.get(key).cloned().unwrap_or(Value::Null);
+        let saplings_saved = saved("saplings");
         let (graves_saved, flock_saved, home_saved, farm_saved, bones_saved) =
             (saved("graves"), saved("sheep"), saved("home"), saved("farm"), saved("bones"));
         let (mut drops, mut graves) = (Drops::default(), Graves::default());
@@ -170,6 +174,7 @@ impl Game {
         let mut game = Self {
             homes: homes::Homes::load(&home_saved, &world),
             farm: farm::Farm::load(&farm_saved),
+            saplings: saplings::Saplings::load(&saplings_saved),
             weather: Weather::new(world.seed()),
             land: Land::new(world),
             cfg: options.cfg,
@@ -481,6 +486,15 @@ impl Game {
         land::notify(self, x, y, z);
     }
 
+    /// Что выпадает из блока
+    fn loot(&mut self, id: Id, tool: Option<Item>) -> Vec<Stack> {
+        let mut out = drops(id, tool, &mut self.random);
+        if self.land.old_rules {
+            out.retain(|s| s.item.block().is_none_or(|b| !is_sapling(b)));
+        }
+        out
+    }
+
     /// Поменять блок и показать
     fn change(&mut self, cell: Cell, id: Id) -> bool {
         let ok = soft(cell) && self.put(cell, id);
@@ -592,6 +606,7 @@ impl Game {
         self.tick_homes(dt);
         let passed = dt.max(self.world_time() - before); // во сне время мира бежит быстрее
         self.tick_farm(dt, passed);
+        self.tick_saplings();
         for s in self.sessions.values_mut() {
             if !s.local && s.joined && s.why.is_none() && self.real - s.seen > self.timing.idle {
                 s.why = Some("нет связи");
@@ -672,6 +687,8 @@ impl Game {
             ("farm", self.farm.save()),
             ("graves", self.graves.save(&self.drops)),
             ("bones", self.enemies.bones.save()),
+            ("saplings", self.saplings.save()),
+            ("woods", self.land.grown.save()),
         ];
         self.land.world.level.extend(parts.map(|(key, v)| (key.to_owned(), v)));
     }
@@ -750,6 +767,7 @@ impl Game {
         let Some(was) = self.land.replace(at, id, simulation) else { return false };
         if was != id {
             self.farm_changed([x, y, z], was, id);
+            self.sapling_changed([x, y, z], was, id);
             self.home_changed([x, y, z], was, id);
             self.fire_changed([x, y, z], was, id);
             self.land.changed(at, was, id);
@@ -808,7 +826,7 @@ impl Ground for Game {
             }
             News::Broken((x, y, z), id) => {
                 if self.survival() {
-                    let stacks = drops(id, None, &mut self.random);
+                    let stacks = self.loot(id, None);
                     self.drop_at([x, y, z], &stacks);
                 }
             }

@@ -631,6 +631,8 @@ impl Session {
         let shown = self.held().filter(|_| !self.dead() && !self.resting());
         self.hand.update(dt, shown, self.selected, self.camera.third());
         let v = self.player.vel;
+        let steps = self.player.on_ground && !self.player.fly;
+        self.hand.swing(dt, if steps { v.x.hypot(v.z) } else { 0.0 });
         self.hand.table.slosh.update(dt, self.player.yaw, self.player.pitch, DVec3::new(v.x, v.y, v.z));
         let meal = self.season.meal().map(|m| m.1);
         self.hand.table.update(dt, shown, self.selected, self.using.bottle_time(), meal);

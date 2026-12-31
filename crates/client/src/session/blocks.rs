@@ -1,6 +1,7 @@
 //! Прицел, удары, добыча, постановка блоков и кнопка взаимодействия.
 
 use dreamland_core::blocks::home::DIR;
+use dreamland_core::blocks::saplings::is_sapling;
 use dreamland_core::blocks::shapes::{Blocks, ray_box};
 use dreamland_core::blocks::{
     AIR, BEDROCK, CACTUS, CAMPFIRE, CAMPFIRE_LIT, CAMPFIRE_WET, FURNACE, Id, PLANKS, SPRING_WATER, farm, is_lava, is_water,
@@ -342,7 +343,8 @@ impl Session {
             if !sneak
                 && (farm
                     .is_some_and(|f| f.crop.is_some() || ["pot", "composter", "trough"].contains(&f.item) || (f.soil && seed))
-                    || (b == CAMPFIRE_LIT && raw.is_some()))
+                    || (b == CAMPFIRE_LIT && raw.is_some())
+                    || (name == "fertilizer" && is_sapling(b)))
             {
                 return self.farm(FarmOp::Touch(cell), repeat);
             }

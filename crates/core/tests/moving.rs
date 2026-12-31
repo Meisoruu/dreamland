@@ -6,7 +6,7 @@ use std::f64::consts::{FRAC_PI_2, PI};
 
 use dreamland_core::blocks::shapes::Blocks;
 use dreamland_core::blocks::{AIR, CACTUS, CAMPFIRE, Id, STONE, WATER, tables};
-use dreamland_core::math::Point;
+use dreamland_core::math::{Mulberry32, Point};
 use dreamland_core::mobs::motion::Corpse;
 use dreamland_core::physics::box_free;
 use dreamland_core::physics::climb::{FALL, is_pose};
@@ -534,5 +534,119 @@ fn a_body_stays_where_it_fell() {
         let pool = floor(|_, y, _| if y <= 14 { WATER } else { AIR });
         let float = Point::new(0.5, 14.2, 0.5);
         assert_eq!(fallen(&pool, float, 2.0, fps), float, "{fps}: в воде");
+    }
+}
+
+/// Shift зажат, прыжок не нажат: с края не упасть, как ни иди — по полным и низким блокам, при любой частоте кадров
+#[test]
+fn held_shift_never_falls() {
+    let slab = (1..tables().home.len()).find(|&id| tables().home[id].as_ref().is_some_and(|h| h.slab && !h.up)).unwrap() as Id;
+    let mut fell = [0, 0];
+    for (old, fell) in fell.iter_mut().enumerate() {
+        for seed in 0..600 {
+            let mut random = Mulberry32::new(seed);
+            let mut map = HashMap::new();
+            for x in -4..=4 {
+                for z in -4..=4 {
+                    let kind = if (x, z) == (0, 0) { 0.0 } else { random.next() };
+                    if kind < 0.35 {
+                        map.insert((x, 10, z), STONE);
+                    } else if kind < 0.6 {
+                        map.insert((x, 10, z), slab);
+                    } else if kind < 0.7 {
+                        map.insert((x, 9, z), STONE);
+                    }
+                }
+            }
+            let w = Field(|x, y, z| map.get(&(x, y, z)).copied().unwrap_or(AIR));
+            let dt = 1.0 / f64::from(FPS[seed as usize % 4]);
+            let mut p = put(0.5, 11.0, 0.5);
+            p.old_edge = old == 1;
+            // Половина приземляется с разбега
+            let jump = seed % 2 == 1;
+            if jump {
+                p.pos.y = 11.3;
+                p.vel = Point::new(random.next() * 6.0 - 3.0, 0.0, random.next() * 6.0 - 3.0);
+            }
+            let (mut input, mut wait, mut ground) = (Input { sneak: true, ..STILL }, 0.0, None);
+            for _ in 0..(12.0 / dt) as usize {
+                wait -= dt;
+                if wait <= 0.0 {
+                    wait = 0.1 + random.next() * 0.8;
+                    p.yaw = random.next() * 2.0 * PI;
+                    input.forward = (random.next() * 3.0).floor() - 1.0;
+                    input.strafe = (random.next() * 3.0).floor() - 1.0;
+                }
+                p.update(&w, dt, &input);
+                if p.on_ground {
+                    ground = Some(p.pos.y);
+                }
+                if ground.is_some_and(|y| p.pos.y < y - 0.61) {
+                    *fell += 1;
+                    assert!(old == 1, "мир {seed}: {:?}", p.pos);
+                    break;
+                }
+            }
+        }
+    }
+    println!("упал: теперь {}, раньше {}", fell[0], fell[1]);
+    assert!(fell[1] > 0, "проверка ничего не ловит");
+}
+
+/// Прыгнул к краю с зажатым Shift: приземлился — и стоит
+#[test]
+fn landing_on_an_edge_holds() {
+    let w = ledge();
+    for fps in FPS {
+        for start in 0..40 {
+            let mut p = at(&w, 0.9 + f64::from(start) * 0.008, 11.0, 0.5, 0.0);
+            run(&mut p, &w, &STILL, 0.2, fps, |_, _| {});
+            p.pos.y = 11.2;
+            p.vel.x = 1.3;
+            p.update(&w, 1.0 / f64::from(fps), &EDGE);
+            let mut landed = false;
+            run(&mut p, &w, &EDGE, 1.5, fps, |p, _| {
+                landed |= p.on_ground;
+                assert!(!landed || p.pos.y > 10.99, "{fps} к/с, с {start}: {:?}", p.pos);
+            });
+        }
+    }
+}
+
+/// Идёт с зажатым Shift на угол одиночного блока под любым углом — угол держит
+#[test]
+fn a_corner_holds() {
+    let w = Field(|x: i32, y: i32, z: i32| stone(y == 10 && x == 0 && z == 0));
+    for old in [false, true] {
+        for fps in [20, 60, 144, 400, 600, 1000, 2000] {
+            let mut fell = 0;
+            for turn in 0..360 {
+                let mut p = put(0.5, 11.0, 0.5);
+                p.old_edge = old;
+                p.yaw = f64::from(turn).to_radians();
+                run(&mut p, &w, &Input { sneak: true, ..STILL }, 0.1, fps, |_, _| {});
+                // Упёрся в угол, повернулся вдоль края и снова в угол
+                for (forward, strafe) in [(1.0, 0.0), (1.0, 1.0), (0.0, 1.0), (1.0, -1.0), (1.0, 0.0)] {
+                    run(&mut p, &w, &Input { forward, strafe, sneak: true, ..STILL }, 0.8, fps, |_, _| {});
+                }
+                fell += i32::from(p.pos.y < 10.9);
+            }
+            println!("{fps} к/с, правило {}: упал с угла {fell} из 360", if old { "прежнее" } else { "новое" });
+            assert!(old || fell == 0);
+            assert!(!old || fps < 600 || fell > 0, "проверка ничего не ловит");
+        }
+    }
+}
+
+/// При любой частоте кадров стоящий на земле стоит на ней каждый кадр, и присевший крадётся с той же скоростью
+#[test]
+fn the_ground_stays_at_high_fps() {
+    let w = floor(|_, _, _| AIR);
+    for fps in [60, 600, 1000, 3000] {
+        let mut p = at(&w, 0.5, 11.0, 0.5, 0.0);
+        go(&mut p, &w, &STILL, 0.2);
+        let input = Input { forward: 1.0, sneak: true, ..STILL };
+        run(&mut p, &w, &input, 1.0, fps, |p, _| assert!(p.on_ground, "{fps} к/с"));
+        assert!((p.vel.z.abs() - 1.3).abs() < 0.05, "{fps} к/с: {:?}", p.vel);
     }
 }

@@ -144,7 +144,8 @@ fn replay(run: &Value) -> bool {
     };
     let mut world = open(&dir, max).unwrap();
     world.without_diamonds();
-    let game = Game::new(world, options, start);
+    let mut game = Game::new(world, options, start);
+    game.land.old_rules = true; // живого дёрна и саженцев в прежней игре не было
     let mut talk = Talk { game, keys: BTreeMap::new(), got: BTreeMap::new() };
     let mut wrong = 0;
     for (i, e) in run["log"].as_array().unwrap().iter().enumerate() {
@@ -203,7 +204,11 @@ fn replay(run: &Value) -> bool {
         }
     }
     assert_eq!(talk.game.save_now(), SaveNews::Saved);
-    let level: Value = serde_json::from_slice(&fs::read(dir.join("level.json")).unwrap()).unwrap();
+    let mut level: Value = serde_json::from_slice(&fs::read(dir.join("level.json")).unwrap()).unwrap();
+    // Саженцев прежняя игра не знала: у нас они записаны пустыми списками
+    for key in ["saplings", "woods"] {
+        assert_eq!(level.as_object_mut().unwrap().remove(key), Some(json!([])));
+    }
     let mut saved = run["saved"].clone();
     for kitchen in saved["farm"]["kitchens"].as_array_mut().into_iter().flatten() {
         kitchen[1]["last"] = Value::Null; // что показали последним: после входа всё равно показывают заново
@@ -225,8 +230,8 @@ fn check(name: &str) {
     // «diamond» был выдуманным предметом
     let now = run
         .to_string()
-        .replace("\"v\":30,", "\"v\":33,")
-        .replace("у сервера 30", "у сервера 33")
+        .replace("\"v\":30,", "\"v\":34,")
+        .replace("у сервера 30", "у сервера 34")
         .replace("\"id\":\"diamond\"", "\"id\":\"нет такого\"");
     let run: Value = serde_json::from_str(&now).expect("разговор");
     assert!(replay(&run), "ответы разошлись");

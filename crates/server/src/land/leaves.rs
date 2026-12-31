@@ -30,9 +30,9 @@ fn is_log(g: &impl Ground, (x, y, z): Cell) -> bool {
     tables().log_kind[g.get(x, y, z) as usize] != 0
 }
 
-/// Свой лист дерева, а не поставленный игроком
+/// Свой лист дерева, дикого или выросшего из саженца, а не поставленный игроком
 fn is_wild_leaf(g: &impl Ground, (x, y, z): Cell) -> bool {
-    tables().leaf_kind[g.get(x, y, z) as usize] != 0 && !g.changed(x, y, z)
+    tables().leaf_kind[g.get(x, y, z) as usize] != 0 && (!g.changed(x, y, z) || g.land().grown.has((x, y, z)))
 }
 
 /// Бревно исчезло: листья, которые держались только на нём, скоро упадут

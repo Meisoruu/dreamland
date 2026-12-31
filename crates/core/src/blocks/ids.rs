@@ -323,6 +323,11 @@ pub const SPRUCE_LOG_X: Id = 316;
 pub const SPRUCE_LOG_Z: Id = 317;
 pub const ACACIA_LOG_X: Id = 318;
 pub const ACACIA_LOG_Z: Id = 319;
+pub const OAK_SAPLING: Id = 320;
+pub const BIRCH_SAPLING: Id = 321;
+pub const SPRUCE_SAPLING: Id = 322;
+pub const ACACIA_SAPLING: Id = 323;
+pub const WILLOW_SAPLING: Id = 324;
 
 /// Плитки атласа
 pub mod tile {
@@ -582,10 +587,15 @@ pub mod tile {
     pub const GRAVEL_CURVE_8: u16 = 253;
     pub const GRAVEL_CURVE_5: u16 = 254;
     pub const DIAMOND_ORE: u16 = 255;
+    pub const BLOOM_OAK_SAPLING: u16 = 256;
+    pub const BLOOM_BIRCH_SAPLING: u16 = 257;
+    pub const BLOOM_SPRUCE_SAPLING: u16 = 258;
+    pub const BLOOM_ACACIA_SAPLING: u16 = 259;
+    pub const BLOOM_WILLOW_SAPLING: u16 = 260;
 }
 
 /// Имена плиток по порядку номеров
-pub const TILE_NAMES: [&str; 256] = [
+pub const TILE_NAMES: [&str; 261] = [
     "grass_top",
     "grass_side",
     "dirt",
@@ -842,4 +852,9 @@ pub const TILE_NAMES: [&str; 256] = [
     "gravel_curve_8",
     "gravel_curve_5",
     "diamond_ore",
+    "bloom_oak_sapling",
+    "bloom_birch_sapling",
+    "bloom_spruce_sapling",
+    "bloom_acacia_sapling",
+    "bloom_willow_sapling",
 ];

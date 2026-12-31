@@ -57,6 +57,8 @@ pub struct Climb {
 
 #[derive(Clone, Debug)]
 pub struct Player {
+    /// Край держит присевшего, как в прежней игре: только если он стоял на земле кадром раньше. Нужно лишь для сверки с ней
+    pub old_edge: bool,
     /// Ноги, по центру хитбокса
     pub pos: Point,
     pub vel: Point,
@@ -103,6 +105,7 @@ impl Default for Player {
             vel: Point::default(),
             yaw: 0.0,
             pitch: 0.0,
+            old_edge: false,
             on_ground: false,
             in_water: false,
             hit_wall: false,
@@ -256,7 +259,7 @@ impl Player {
         let steps = ((v.x.abs().max(v.y.abs()).max(v.z.abs()) * dt) / STEP).ceil().max(1.0);
         let sdt = dt / steps;
         // Подпрыгнул — край уже не держит
-        let edge_guard = (sneaking && want_crouch && v.y <= 0.0) || self.clinging(dt, input, was_ground);
+        let edge_guard = (want_crouch && v.y <= 0.0 && (sneaking || !self.old_edge)) || self.clinging(dt, input, was_ground);
         if sneaking && want_crouch {
             self.cling = Some(Cling { f: input.forward, s: input.strafe, t: self.cling.map_or(0.0, |c| c.t) });
         }
@@ -264,10 +267,20 @@ impl Player {
         self.on_ground = false;
         self.hit_wall = false;
         for _ in 0..steps as i32 {
-            self.shift(w, 1, self.vel.y * sdt);
+            // Стоит на волосок (1e-4) выше блока. При 530 к/с и больше за кадр столько не упасть, и земля пропадала через кадр:
+            // край не держал, а присевший то шёл, то крался
+            let mut dy = self.vel.y * sdt;
+            if was_ground && !self.old_edge && !self.fly && !self.in_water && dy < 0.0 {
+                dy = dy.min(-2e-4);
+            }
+            self.shift(w, 1, dy);
             let (mut dx, mut dz) = (self.vel.x * sdt, self.vel.z * sdt);
-            if edge_guard && self.on_ground {
-                let (ex, ez) = self.back_off(w, dx, dz);
+            // Сошёл на полблока вниз и ещё не коснулся земли — край держит и тут, иначе промахнёшься мимо ступеньки.
+            // Прыгнувшего держит, только когда приземлился
+            let stepping = !self.old_edge && want_crouch && self.top <= self.stood && self.pos.y > self.stood - EDGE_DROP;
+            if edge_guard && (self.on_ground || stepping) {
+                let from = if self.on_ground { self.pos.y } else { self.stood };
+                let (ex, ez) = self.back_off(w, from, dx, dz);
                 // Упёрся в край — и скорость туда гаснет, иначе после Shift она вынесла бы за край
                 if dx != ex {
                     self.vel.x = 0.0;
@@ -486,12 +499,14 @@ impl Player {
         false
     }
 
-    /// Будет ли опора, если ноги окажутся в (x, z): твёрдый блок под хитбоксом не глубже EDGE_DROP
-    fn supported(&self, w: &(impl Blocks + ?Sized), x: f64, z: f64) -> bool {
+    /// Будет ли опора, если ноги окажутся в (x, z): твёрдый блок под хитбоксом не глубже EDGE_DROP от `from`
+    fn supported(&self, w: &(impl Blocks + ?Sized), from: f64, x: f64, z: f64) -> bool {
         let s = solid(w);
-        for by in floor(self.pos.y - EDGE_DROP)..=floor(self.pos.y - 1e-3) {
+        for by in floor(from - EDGE_DROP)..=floor(from - 1e-3) {
             let y = f64::from(by);
-            let b = [x - HALF_W, y, z - HALF_W, x + HALF_W, y + 1.0, z + HALF_W];
+            // Низкий блок в той же клетке может быть глубже: смотрим на его верх, а не на клетку
+            let low = if self.old_edge { y } else { y.max(from - EDGE_DROP) };
+            let b = [x - HALF_W, low, z - HALF_W, x + HALF_W, y + 1.0, z + HALF_W];
             for bz in floor(z - HALF_W + 1e-6)..=floor(z + HALF_W - 1e-6) {
                 for bx in floor(x - HALF_W + 1e-6)..=floor(x + HALF_W - 1e-6) {
                     if s(bx, by, bz, Some(&b)) {
@@ -505,15 +520,15 @@ impl Player {
 
     /// Присед у края: смещение по X, по Z и по обеим сразу укорачивается, пока опора не найдётся:
     /// вдоль края скользишь, за край не выходишь
-    fn back_off(&self, w: &(impl Blocks + ?Sized), mut dx: f64, mut dz: f64) -> (f64, f64) {
+    fn back_off(&self, w: &(impl Blocks + ?Sized), from: f64, mut dx: f64, mut dz: f64) -> (f64, f64) {
         let p = self.pos;
-        while dx != 0.0 && !self.supported(w, p.x + dx, p.z) {
+        while dx != 0.0 && !self.supported(w, from, p.x + dx, p.z) {
             dx = shrink(dx);
         }
-        while dz != 0.0 && !self.supported(w, p.x, p.z + dz) {
+        while dz != 0.0 && !self.supported(w, from, p.x, p.z + dz) {
             dz = shrink(dz);
         }
-        while dx != 0.0 && dz != 0.0 && !self.supported(w, p.x + dx, p.z + dz) {
+        while dx != 0.0 && dz != 0.0 && !self.supported(w, from, p.x + dx, p.z + dz) {
             dx = shrink(dx);
             dz = shrink(dz);
         }

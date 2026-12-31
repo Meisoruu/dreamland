@@ -14,6 +14,7 @@ pub mod mobs;
 pub mod models;
 pub mod paper;
 mod props;
+mod saplings;
 pub mod shelf;
 mod sprites;
 mod terrain;
@@ -32,6 +33,9 @@ fn brush(t: usize, rand: &Rand) -> (usize, Paint) {
     let name = TILE_NAMES[t];
     if let Some(e) = edges().tiles.iter().find(|e| e.tile as usize == t) {
         return (32, terrain::edge(e, rand));
+    }
+    if let Some(paint) = saplings::brush(name) {
+        return (32, paint);
     }
     // Поздние рисунки заменяют ранние с тем же именем
     for kit in [land::brush, props::brush, flowers::brush, caves::brush, farm::brush, base::brush] {

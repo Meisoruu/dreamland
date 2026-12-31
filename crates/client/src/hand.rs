@@ -35,6 +35,15 @@ const STOW_OUT: f64 = 0.24;
 const HOLD_IN: f64 = 0.08;
 const HOLD_OUT: f64 = 0.13;
 
+/// Покачивание руки: дышит на месте, на ходу — в такт шагам. Размахи — в долях высоты кадра на расстоянии руки
+const BREATH: DVec3 = DVec3::new(0.005, 0.009, 0.004);
+const BREATH_SECONDS: f64 = 3.6;
+const WALK: DVec3 = DVec3::new(0.016, 0.013, 0.006);
+/// Два шага — одно качание из стороны в сторону. На бегу шаг длиннее: рука не мельтешит
+fn two_steps(speed: f64) -> f64 {
+    2.4 + 0.28 * speed
+}
+
 /// Каменный близнец инструмента; остальные предметы — как есть
 pub fn like_stone(name: &str) -> &str {
     match name {
@@ -178,6 +187,39 @@ mod toss {
         let v = ((t - CATCH) / (SECONDS - CATCH)).clamp(0.0, 1.0);
         let angle = if u < 0.0 { 0.0 } else { 0.3 * (PI * v).sin() * (1.0 - v) };
         Pose { palm: hand, lift: 0.0, angle, air: false }
+    }
+}
+
+/// Лёгкое покачивание: рука не застывает в кадре
+#[derive(Clone, Copy, Debug, Default)]
+struct Sway {
+    time: f64,
+    /// Место в качании на ходу, в кругах
+    phase: f64,
+    /// 0 — стоит, 1 — идёт, на бегу чуть больше
+    walk: f64,
+    /// 1 — рука занята делом и не качается
+    busy: f64,
+}
+
+impl Sway {
+    fn update(&mut self, dt: f64, speed: f64, busy: bool) {
+        self.time = (self.time + dt) % (BREATH_SECONDS * 2.0);
+        self.phase = (self.phase + speed * dt / two_steps(speed)).fract();
+        let ease = |v: &mut f64, to: f64, pace: f64| *v += (to - *v) * (1.0 - (-dt * pace).exp());
+        ease(&mut self.walk, (speed / 4.3).min(1.3), 7.0);
+        ease(&mut self.busy, f64::from(u8::from(busy)), 14.0);
+    }
+
+    /// Сдвиг и крен
+    fn pose(&self) -> (DVec3, f64) {
+        let calm = 1.0 - 0.85 * self.busy;
+        // Вбок дышит вдвое медленнее, чем вверх: рука рисует пологую восьмёрку, а не ходит по прямой
+        let (b, w) = (2.0 * PI * self.time / BREATH_SECONDS, 2.0 * PI * self.phase);
+        let still = 1.0 - 0.6 * self.walk.min(1.0);
+        let breath = BREATH * DVec3::new((b * 0.5).sin(), b.sin(), (b + 0.8).sin()) * still;
+        let walk = WALK * DVec3::new(w.sin(), -w.sin().powi(2), (2.0 * w).sin()) * self.walk;
+        ((breath + walk) * calm, (0.007 * (b * 0.5 + 0.6).sin() * still - 0.014 * w.sin() * self.walk) * calm)
     }
 }
 
@@ -416,6 +458,7 @@ pub struct Hand {
     stow: f64,
     /// 0 — ладони под экраном, 1 — на краю
     hold: f64,
+    sway: Sway,
     random: Mulberry32,
     pub noises: Vec<Noise>,
     /// Бутылка и еда
@@ -449,6 +492,7 @@ impl Hand {
             palms: [DVec3::ZERO; 2],
             stow: 0.0,
             hold: 0.0,
+            sway: Sway::default(),
             random: Mulberry32::new(seed),
             noises: Vec::new(),
             table: Table::default(),
@@ -508,6 +552,12 @@ impl Hand {
         }
         self.wind = smooth(0.0, 0.5, phase) * (1.0 - smooth(0.5, 0.92, phase));
         self.hit = smooth(0.52, 1.0, phase) + if first { 0.0 } else { 1.0 - smooth(0.0, 0.46, phase) };
+    }
+
+    /// Покачивание; `speed` — как быстро идёт по земле, блоков в секунду
+    pub fn swing(&mut self, dt: f64, speed: f64) {
+        let busy = self.strike < 1.0 || self.hoe.t < 1.0 || self.wind + self.hit > 0.05 || self.toss.is_some();
+        self.sway.update(dt, speed, busy);
     }
 
     /// `hidden` — вид снаружи: руки не видно, поэтому без трюков со звуком
@@ -687,6 +737,9 @@ impl Hand {
             p.grip.y -= 0.98 * low;
             p.roll += 0.22 * low;
         }
+        let (shift, roll) = self.sway.pose();
+        p.grip += shift;
+        p.roll += roll;
         let grip = DAffine3::from_scale_rotation_translation(DVec3::splat(p.size), DQuat::from_rotation_z(p.roll), p.grip);
         let at = DAffine3::from_scale_rotation_translation(DVec3::splat(p.scale), p.turn, p.shift);
         let mut shot = Shot {
@@ -717,5 +770,33 @@ impl Hand {
             Arm::stretched(palm, (shoulder - palm).normalize()).matrix()
         };
         Shot { item, at: None, right: arm(1), left: Some(arm(0)), bottle: None, bites: 0 }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Рука качается и стоя, и на ходу, но слабо и без рывков, даже когда игрок трогается и встаёт
+    #[test]
+    fn the_hand_sways_softly() {
+        for fps in [30.0, 240.0] {
+            let (mut hand, dt) = (Hand::new(1), 1.0 / fps);
+            let mut far = |seconds: f64, speed: f64| {
+                let (mut low, mut high) = (DVec3::INFINITY, DVec3::NEG_INFINITY);
+                let mut was = hand.shot(1.6).right.translation;
+                for _ in 0..(seconds * fps) as usize {
+                    hand.update(dt, None, 0, false);
+                    hand.swing(dt, speed);
+                    let at = hand.shot(1.6).right.translation;
+                    assert!(at.distance(was) / dt < 0.35, "рывок: {}", at.distance(was) / dt);
+                    (low, high, was) = (low.min(at), high.max(at), at);
+                }
+                (high - low).length()
+            };
+            let (still, walk, run) = (far(8.0, 0.0), far(4.0, 4.3), far(4.0, 7.0));
+            assert!((0.012..0.04).contains(&still), "стоя {still}");
+            assert!(walk > still && walk < 0.08 && run < 0.09, "на ходу {walk}, на бегу {run}");
+        }
     }
 }

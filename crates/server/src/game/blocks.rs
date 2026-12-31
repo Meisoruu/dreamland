@@ -6,8 +6,8 @@
 use dreamland_core::blocks::roots::{self, is_roots};
 use dreamland_core::blocks::shapes::Blocks;
 use dreamland_core::blocks::{AIR, BEDROCK, CACTUS, CAMPFIRE, CAMPFIRE_WET, Id, is_lava, left_after, logs, placeable, tables};
+use dreamland_core::items::break_time;
 use dreamland_core::items::inventory::From;
-use dreamland_core::items::{break_time, drops};
 use dreamland_core::math::Point;
 use dreamland_core::mobs::enemies::rules::BREAK_SOUND;
 use dreamland_core::protocol::Cell;
@@ -102,7 +102,7 @@ impl Game {
             let s = self.who_mut(id);
             s.cost += 0.042;
             s.dig = None;
-            let stacks = drops(was, held, &mut self.random);
+            let stacks = self.loot(was, held);
             self.drop_at(cell, &stacks);
             if let Some(slot) = m.slot {
                 self.who_mut(id).inv.wear(slot);
@@ -168,7 +168,7 @@ impl Game {
     }
 
     /// Стоит ли в клетке враг
-    fn enemy_in(&self, cell: Cell) -> bool {
+    pub(super) fn enemy_in(&self, cell: Cell) -> bool {
         let [x, y, z] = cell.map(f64::from);
         self.enemies.list.iter().filter(|m| m.alive()).any(|m| {
             let (p, (r, h)) = (m.at(), (m.species.r, m.species.h));

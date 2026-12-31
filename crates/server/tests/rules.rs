@@ -45,7 +45,7 @@ fn sky_world(name: &str, r: i32) -> WorldStore {
     w
 }
 
-// ---------- вода и лава
+// ---------- вода, лава и дёрн
 
 /// Клетки — от пола площадки: y = 1 — первая над ним
 struct Yard {
@@ -282,6 +282,111 @@ fn roots_need_a_support() {
             assert_eq!(held(root, |_, _, _| support, 0, 5, 0), ok, "{support}");
         }
     }
+}
+
+/// Ждать столько секунд; ответ — когда клетка впервые стала такой
+fn until(y: &mut Yard, seconds: f64, at: (i32, i32, i32), id: Id) -> Option<f64> {
+    let from = y.now;
+    while y.now - from < seconds * 1000.0 {
+        y.tick(0.25);
+        if y.get(at.0, at.1, at.2) == id {
+            return Some((y.now - from) / 1000.0);
+        }
+    }
+    None
+}
+
+#[test]
+fn covered_turf_turns_to_dirt() {
+    let mut y = Yard::new("turf-cover");
+    let turfs = ["grass", "snowy_grass", "podzol", "dry_grass", "bog_grass"];
+    for (i, name) in turfs.into_iter().enumerate() {
+        y.set(i as i32 * 3 - 6, 1, 0, id(name));
+        y.set(i as i32 * 3 - 6, 2, 0, PLANKS);
+    }
+    let mut when = [0.0; 5];
+    for _ in 0..61 * 4 {
+        y.tick(0.25);
+        for (i, w) in when.iter_mut().enumerate() {
+            if *w == 0.0 && y.get(i as i32 * 3 - 6, 1, 0) == DIRT {
+                *w = y.now / 1000.0;
+            }
+        }
+    }
+    assert!(when.iter().all(|w| (30.0..=61.0).contains(w)), "{when:?}");
+    // Стекло, факел и цветок свет пропускают, полублок — нет
+    for (x, block) in [(-6, GLASS), (-3, id("tulip"))] {
+        y.set(x, 1, 5, GRASS);
+        y.set(x, 2, 5, block);
+    }
+    y.set(3, 1, 5, GRASS);
+    y.set(3, 2, 5, tables().variants["wood_slab"][0].unwrap());
+    assert!(until(&mut y, 61.0, (3, 1, 5), DIRT).is_some());
+    y.tick(0.25);
+    until(&mut y, 61.0, (0, 9, 0), STONE);
+    assert!(y.get(-6, 1, 5) == GRASS && y.get(-3, 1, 5) == GRASS);
+    // Убрали блок раньше срока — цел, а новый блок ждёт свои полминуты заново
+    y.set(6, 1, 5, GRASS);
+    y.set(6, 2, 5, PLANKS);
+    assert_eq!(until(&mut y, 25.0, (6, 1, 5), DIRT), None);
+    y.set(6, 2, 5, AIR);
+    y.set(6, 2, 5, PLANKS);
+    assert_eq!(until(&mut y, 29.0, (6, 1, 5), DIRT), None);
+    assert!(until(&mut y, 32.0, (6, 1, 5), DIRT).is_some());
+}
+
+#[test]
+fn dirt_grows_over_next_to_turf() {
+    let mut y = Yard::new("turf-grow");
+    y.set(-8, 1, 0, id("dry_grass"));
+    for x in -7..=-4 {
+        y.set(x, 1, 0, DIRT);
+    }
+    y.set(-5, 2, 0, PLANKS); // под доской не растёт и дальше не идёт
+    y.set(5, 1, 0, DIRT); // рядом дёрна нет
+    let first = until(&mut y, 91.0, (-7, 1, 0), id("dry_grass")).expect("зарастает");
+    assert!(first >= 30.0, "{first}");
+    assert!(until(&mut y, 91.0, (-6, 1, 0), id("dry_grass")).is_some(), "и дальше по цепочке");
+    assert_eq!(until(&mut y, 200.0, (-5, 1, 0), id("dry_grass")), None);
+    assert!(y.get(-4, 1, 0) == DIRT && y.get(5, 1, 0) == DIRT);
+    // Доску убрали — заросло всё
+    y.set(-5, 2, 0, AIR);
+    assert!(until(&mut y, 200.0, (-4, 1, 0), id("dry_grass")).is_some());
+}
+
+/// Ямка в настоящей земле зарастает, а нетронутая земля вокруг не меняется. После загрузки мира всё продолжается
+#[test]
+fn a_hole_heals_after_loading() {
+    let mut y = Yard::new("turf-load");
+    y.set(0, 1, 0, GRASS);
+    y.set(1, 1, 0, DIRT);
+    y.set(5, 1, 0, GRASS);
+    y.set(5, 2, 0, PLANKS);
+    let _ = y.field.land.world.save_now();
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("turf-load");
+    let mut y = Yard { field: Field::new(common::open(&dir, 1000).unwrap(), 3), now: 0.0 };
+    for (cx, cz) in [(0, 0), (-1, 0), (0, -1), (-1, -1)] {
+        y.field.land.world.chunk(cx, cz);
+        y.field.land.load(cx, cz);
+    }
+    assert!(until(&mut y, 91.0, (1, 1, 0), GRASS).is_some());
+    until(&mut y, 61.0, (0, 9, 0), STONE);
+    assert_eq!(y.get(5, 1, 0), DIRT);
+    // Нетронутый мир: загрузка ничего в нём не меняет
+    let mut field = Field::new(world("turf-wild", &json!({"seed": 7, "time": 450, "day": 1})), 3);
+    let count = field.land.world.mod_count();
+    for (cx, cz) in (-3..=3).flat_map(|x| (-3..=3).map(move |z| (x, z))) {
+        field.land.world.chunk(cx, cz);
+        field.land.load(cx, cz);
+    }
+    let water = field.land.pending();
+    for i in 0..500 {
+        land::tick(&mut field, f64::from(i) * 250.0, 0.25);
+    }
+    let turned =
+        field.news.iter().filter(|n| matches!(n, News::Blocks(l) if l.iter().any(|c| c.1 == DIRT || c.1 == GRASS))).count();
+    println!("вода и лава ждали {water:?}, изменений {count} → {}", field.land.world.mod_count());
+    assert_eq!(turned, 0);
 }
 
 #[test]

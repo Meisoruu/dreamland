@@ -795,6 +795,11 @@ impl WorldStore {
         self.mods.contains_key(&(cx, cz))
     }
 
+    /// Номера изменённых клеток чанка
+    pub fn changed_cells(&self, cx: i32, cz: i32) -> impl Iterator<Item = u16> + '_ {
+        self.mods.get(&(cx, cz)).into_iter().flat_map(|m| m.keys().copied())
+    }
+
     pub fn mod_count(&self) -> usize {
         self.mod_count
     }

@@ -37,7 +37,7 @@ const DELAY: f64 = 0.5;
 const KINDS: [&str; 8] = ["Все", "Строительство", "Инструменты", "Фермерство", "Еда", "Декорации", "Ресурсы", "Снаряжение"];
 
 /// Что сделать с предметом — в подсказке у указателя
-const NOTES: [(&str, &str); 12] = [
+const NOTES: [(&str, &str); 17] = [
     ("wheat", "Корм для овец и коров"),
     ("seeds", "Посев пшеницы и корм для куриц"),
     ("tomato_seed", "Посадите на грядку"),
@@ -50,6 +50,11 @@ const NOTES: [(&str, &str); 12] = [
     ("carrot", "Можно посадить"),
     ("tomato", "Даёт семена на верстаке"),
     ("apple", "Для яблочного пирога"),
+    ("oak_sapling", "Посадите на землю, вырастет дерево"),
+    ("birch_sapling", "Посадите на землю, вырастет дерево"),
+    ("spruce_sapling", "Посадите на землю, на снежной вырастет ель в снегу"),
+    ("acacia_sapling", "Посадите на землю, вырастет дерево"),
+    ("willow_sapling", "Посадите на землю, вырастет дерево"),
 ];
 
 // Значки вкладок и снаряжения: 24 × 24, свои
@@ -96,7 +101,7 @@ fn kind(item: Item) -> usize {
     } else if any(&["bucket", "wheat", "seed", "fertilizer", "trough", "composter", "hay", "scarecrow"]) {
         3
     } else if name.ends_with("pot")
-        || any(&["poppy", "flower", "fern", "bush", "daisy", "tall_grass", "torch"])
+        || any(&["poppy", "flower", "fern", "bush", "daisy", "tall_grass", "torch", "_sapling"])
         || ["steppe_grass", "reeds", "lavender", "tulip", "fly_agaric", "lily_pad"].contains(&name)
     {
         5

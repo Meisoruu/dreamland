@@ -26,6 +26,7 @@ fn replay(which: usize) {
     let run = &gold["runs"][which];
     let seed = int(&run["level"]["seed"]) as u32 + 4;
     let mut field = Field::new(world(&format!("land{which}"), &run["level"]), seed);
+    field.land.old_rules = true; // живого дёрна и саженцев в прежней игре не было
     let mut clock = 1000.0;
     for (i, s) in list(&run["steps"]).iter().enumerate() {
         let here = format!("{}, шаг {i}", run["name"]);

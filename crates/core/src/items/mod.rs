@@ -9,7 +9,7 @@ pub mod using;
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-use crate::blocks::{Id, TABLE, land, logs, placeable, roots, tables};
+use crate::blocks::{Id, TABLE, land, logs, placeable, roots, saplings, tables};
 use crate::math::Mulberry32;
 use crate::survival::SURVIVAL;
 use gear::GEAR;
@@ -434,6 +434,13 @@ pub fn right_tool(id: Id, item: Option<Item>) -> bool {
     tool.is_some_and(|t| DIGGING.get(id as usize).is_some_and(|d| d.tool == Some(t.kind)))
 }
 
+/// Из какой доли листьев выпадает саженец
+const SAPLING_CHANCE: f64 = 0.05;
+
+fn sapling(leaf: Id, r: f64) -> Vec<Stack> {
+    saplings::of_leaf(leaf).filter(|_| r >= 1.0 - SAPLING_CHANCE).map(|name| Stack::of(name, 1)).into_iter().collect()
+}
+
 /// Что выпадает из сломанного блока
 pub fn drops(id: Id, item: Option<Item>, random: &mut Mulberry32) -> Vec<Stack> {
     let one = |name: &str| vec![Stack::of(name, 1)];
@@ -483,7 +490,7 @@ pub fn drops(id: Id, item: Option<Item>, random: &mut Mulberry32) -> Vec<Stack> 
             } else if r < 0.18 {
                 one("apple")
             } else {
-                Vec::new()
+                sapling(id, r)
             };
         }
         "coal_ore" => return one("coal"),
@@ -496,7 +503,8 @@ pub fn drops(id: Id, item: Option<Item>, random: &mut Mulberry32) -> Vec<Stack> 
             return one(drop);
         }
         if g.leaf {
-            return if random.next() < 0.12 { one("stick") } else { Vec::new() };
+            let r = random.next();
+            return if r < 0.12 { one("stick") } else { sapling(id, r) };
         }
     }
     one(name)

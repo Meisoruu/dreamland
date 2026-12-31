@@ -72,6 +72,7 @@ fn player_matches() {
         p.pos = Point::new(0.5, y0 + 6.0, 0.5);
         p.fly_allowed = arena["fly"] == true;
         p.auto_jump = arena["auto"] == true;
+        p.old_edge = true; // край теперь держит крепче, чем в прежней игре
         for n in 0..list["frames"].as_i64().unwrap() {
             let [dt, yaw, forward, strafe, keys, act, arg] = want.take();
             let keys = keys as u32;

@@ -1,12 +1,14 @@
-//! Живая земля: всё, что происходит с блоками само, — вода, лава, сыпучие блоки, кактусы, листва.
+//! Живая земля: всё, что происходит с блоками само, — вода, лава, сыпучие блоки, кактусы, листва, дёрн.
 //!
 //! Правила живут здесь, а мир меняет тот, кто за ним присматривает ([`Ground`]): игра на сервере узнаёт о каждом
 //! изменении сразу, посреди шага воды или лавы. От порядка зависит, куда потечёт вода, поэтому он тот же, что в
 //! прежней игре.
 
 mod falling;
+mod grown;
 mod lava;
 mod leaves;
+mod turf;
 mod water;
 
 use dreamland_core::blocks::shapes::World;
@@ -18,6 +20,7 @@ pub use crate::line::Cell;
 use crate::obstacles::Obstacles;
 use crate::store::WorldStore;
 pub use falling::{notify, scan};
+pub use grown::{Grown, Tree};
 pub use leaves::{felled, finish};
 pub use water::is_washable;
 
@@ -48,6 +51,11 @@ pub struct Land {
     lava: lava::Lava,
     falling: falling::Falling,
     leaves: leaves::Leaves,
+    turf: turf::Turf,
+    /// Деревья из саженцев
+    pub grown: Grown,
+    /// Дёрн не меняется, саженцы не выпадают, как в прежней игре. Нужно лишь для сверки с ней
+    pub old_rules: bool,
 }
 
 /// Кто присматривает за миром. Каждое изменение блока его `set` и `simulate` проводят через [`Land::replace`] и
@@ -63,11 +71,14 @@ impl Land {
     pub fn new(world: WorldStore) -> Self {
         Self {
             obstacles: Obstacles::new(world.generator.offset),
+            grown: Grown::load(world.level.get("woods")),
             world,
             water: water::Water::default(),
             lava: lava::Lava::default(),
             falling: falling::Falling::default(),
             leaves: leaves::Leaves::default(),
+            turf: turf::Turf::default(),
+            old_rules: false,
         }
     }
 
@@ -81,12 +92,15 @@ impl Land {
         self.obstacles.change(x, y, z, was, id);
         self.lava.change(&self.world, at, id);
         self.water.change(&self.world, at, was, id);
+        self.turf.change(&self.world, at, was, id);
+        self.grown.change(at, was, id);
     }
 
     /// Чанк показали игроку: вода и лава в нём текут дальше
     pub fn load(&mut self, cx: i32, cz: i32) {
         self.water.load(&self.world, cx, cz);
         self.lava.load(&self.world, cx, cz);
+        self.turf.load(&self.world, cx, cz);
     }
 
     /// Сколько клеток ещё ждут своей очереди: вода и лава
@@ -101,6 +115,9 @@ pub fn tick(g: &mut impl Ground, now: f64, dt: f64) {
     leaves::tick(g, dt);
     water::tick(g, dt);
     lava::tick(g, dt);
+    if !g.land().old_rules {
+        turf::tick(g, dt);
+    }
 }
 
 /// Блок, если его чанк в памяти: вода и лава сами чанков не создают

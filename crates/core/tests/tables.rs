@@ -26,13 +26,24 @@ fn tiles_and_blocks_have_the_same_numbers() {
     let names: Vec<&str> = g["tileNames"].as_array().unwrap().iter().map(|n| n.as_str().unwrap()).collect();
     // Прежние номера те же; новое, чего в прежней игре нет, — только в конце
     assert_eq!(names, TILE_NAMES[..names.len()]);
-    assert_eq!(TILE_NAMES[names.len()..], ["diamond_ore"]);
+    assert_eq!(
+        TILE_NAMES[names.len()..],
+        [
+            "diamond_ore",
+            "bloom_oak_sapling",
+            "bloom_birch_sapling",
+            "bloom_spruce_sapling",
+            "bloom_acacia_sapling",
+            "bloom_willow_sapling"
+        ]
+    );
     let t = tables();
     let list = g["blocks"].as_array().unwrap();
     let ours: Vec<_> = t.blocks[list.len()..].iter().map(|b| b.name.as_str()).collect();
     let logs = ["log", "birch_log", "spruce_log", "acacia_log"].map(|l| [format!("{l}_x"), format!("{l}_z")]);
     assert_eq!(ours[0], "diamond_ore");
-    assert_eq!(ours[1..], *logs.as_flattened());
+    assert_eq!(ours[1..9], *logs.as_flattened());
+    assert_eq!(ours[9..], ["oak_sapling", "birch_sapling", "spruce_sapling", "acacia_sapling", "willow_sapling"]);
     for (js, rs) in list.iter().zip(&t.blocks) {
         let kind = match rs.kind {
             Kind::Air => "air",
@@ -94,7 +105,8 @@ fn property_tables_match() {
 fn models_match() {
     let (g, t) = (golden(), tables());
     let list = g["models"].as_array().unwrap();
-    for (i, ours) in t.models.iter().enumerate() {
+    // Саженцев в прежней игре нет
+    for (i, ours) in t.models.iter().enumerate().take(usize::from(blocks::OAK_SAPLING)) {
         let name = &t.blocks[i].name;
         let js = list.get(i).filter(|v| !v.is_null());
         assert_eq!(js.is_some(), !ours.is_empty(), "модель {name}");
@@ -138,7 +150,7 @@ fn home_and_farm_states_match() {
         assert_eq!(js["wet"].as_u64().unwrap_or(0), u64::from(h.wet));
         assert_eq!(blocks::home::variant(h.item, h.d, h.state), Some(i as u16));
     }
-    for (i, ours) in t.farm.iter().enumerate() {
+    for (i, ours) in t.farm.iter().enumerate().take(usize::from(blocks::OAK_SAPLING)) {
         let js = g["farm"].get(i).unwrap_or(&Value::Null);
         assert_eq!(js.is_null(), ours.is_none(), "ферма {i}");
         let Some(f) = ours else { continue };

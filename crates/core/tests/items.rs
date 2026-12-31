@@ -40,8 +40,8 @@ fn crc32(data: &[u8]) -> u32 {
 fn list_matches() {
     let want = json("tables.json");
     let theirs = want["items"]["ITEMS"].as_object().unwrap();
-    // Новое, чего в прежней игре нет: алмазы
-    let ours = |i: &&items::Info| !i.id.starts_with("diamond");
+    // Новое, чего в прежней игре нет: алмазы и саженцы
+    let ours = |i: &&items::Info| !i.id.starts_with("diamond") && !i.id.ends_with("_sapling");
     assert_eq!(items::all().iter().filter(ours).map(|i| &i.id).collect::<Vec<_>>(), theirs.keys().collect::<Vec<_>>());
     for (mine, theirs) in items::all().iter().filter(ours).zip(theirs.values()) {
         let mut o = json!({ "id": mine.id, "title": mine.title, "max": mine.max });
@@ -151,12 +151,18 @@ fn digging_matches() {
             assert_eq!(if time.is_infinite() { json!("inf") } else { json!(time) }.as_f64(), cell[0].as_f64(), "{what}");
             assert_eq!(time.is_infinite(), cell[0] == "inf", "{what}");
             assert_eq!(json!(u8::from(right_tool(id, tool))), cell[1], "{what}");
-            let out: Vec<_> = drops(id, tool, &mut r).iter().map(|s| (s.item.name(), s.n)).collect();
+            let out: Vec<_> = drops(id, tool, &mut r)
+                .iter()
+                .map(|s| (s.item.name(), s.n))
+                .filter(|s| !s.0.ends_with("_sapling")) // саженцев прежняя игра не знала
+                .collect();
             assert_eq!(json!(out), cell[2], "{what}");
         }
         assert_eq!(json!(Item::of_block(id).map(Item::name)), want["ofBlock"][id as usize], "{}", items::name_of(id));
     }
-    for (i, row) in Item::list().filter(|i| !i.name().starts_with("diamond")).zip(list(&want["byItem"])) {
+    for (i, row) in
+        Item::list().filter(|i| !i.name().starts_with("diamond") && !i.name().ends_with("_sapling")).zip(list(&want["byItem"]))
+    {
         let drink = i.info().dirty.map(|d| if d { "dirty" } else { "clean" });
         let block = i.block().map_or(-1, i32::from);
         let mine = json!([i.name(), i.max(), attack_damage(Some(i)), i.fuel(), block, drink]);
@@ -376,6 +382,32 @@ fn diamond_tools_are_the_best() {
     let mut out =
         |tool: &str| drops(DIAMOND_ORE, Some(Item::of(tool)), &mut r).iter().map(|s| (s.item.name(), s.n)).collect::<Vec<_>>();
     assert_eq!(out("stone_pickaxe"), [("diamond", 1)]);
+}
+
+/// Саженец выпадает из листвы своей породы, редко, но палки и яблоки от этого реже не стали
+#[test]
+fn leaves_drop_their_sapling() {
+    use dreamland_core::blocks::tables;
+    let mut r = Mulberry32::new(5);
+    for (leaf, want) in [
+        ("leaves", "oak_sapling"),
+        ("birch_leaves", "birch_sapling"),
+        ("spruce_leaves", "spruce_sapling"),
+        ("snowy_leaves", "spruce_sapling"),
+        ("acacia_leaves", "acacia_sapling"),
+        ("willow_leaves", "willow_sapling"),
+    ] {
+        let id = tables().id(leaf).unwrap();
+        let (mut mine, mut sticks) = (0, 0);
+        for s in (0..10_000).flat_map(|_| drops(id, None, &mut r)) {
+            mine += i32::from(s.item.name() == want);
+            sticks += i32::from(s.item.name() == "stick");
+            assert!(s.item.name() == want || !s.item.name().ends_with("_sapling"), "{leaf}");
+        }
+        assert!((400..600).contains(&mine) && (1080..1320).contains(&sticks), "{leaf}: {mine}, {sticks}");
+        let own = tables().id(want).unwrap();
+        assert_eq!(drops(own, None, &mut r)[0].item.name(), want);
+    }
 }
 
 /// Бутылку открывают полсекунды, потом пьют столько же, сколько в прежней игре

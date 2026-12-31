@@ -3,6 +3,7 @@
 use dreamland_core::blocks::farm::CROPS;
 use dreamland_core::blocks::home::variant;
 use dreamland_core::blocks::land::PLANTS;
+use dreamland_core::blocks::saplings::is_sapling;
 use dreamland_core::blocks::shapes::{Blocks, contains_point};
 use dreamland_core::blocks::{
     AIR, CAMPFIRE, CAMPFIRE_LIT, CAMPFIRE_WET, DIRT, FURNACE, GLASS, GRASS, Id, LAVA, WATER, is_water, is_water_source,
@@ -11,7 +12,7 @@ use dreamland_core::blocks::{
 use dreamland_core::config::{DAY_LENGTH, HEIGHT, REACH};
 use dreamland_core::hash::{FastMap, FastSet};
 use dreamland_core::items::inventory::From;
-use dreamland_core::items::{COOK, FUELS, Item, Stack, drops};
+use dreamland_core::items::{COOK, FUELS, Item, Stack};
 use dreamland_core::js;
 use dreamland_core::math::{Point, floor, hash2, hypot};
 use dreamland_core::protocol::Cell;
@@ -220,13 +221,13 @@ impl Game {
         field(self.block(p))
     }
 
-    fn farm_fx(&mut self, p: Cell, name: &'static str) {
+    pub(super) fn farm_fx(&mut self, p: Cell, name: &'static str) {
         self.around_cell(p, FromServer::FarmFx(p, name));
     }
 
     /// Что выпадает из растения
     fn yields(&mut self, id: Id) -> Vec<Stack> {
-        drops(id, None, &mut self.random)
+        self.loot(id, None)
     }
 
     pub(super) fn farm_changed(&mut self, p: Cell, was: Id, id: Id) {
@@ -604,6 +605,10 @@ impl Game {
                 return self.spend(id, slot, None);
             }
         }
+        if name == "fertilizer" && self.feed_sapling(p) {
+            self.farm_fx(p, "grow");
+            return self.spend(id, slot, None);
+        }
         let next = |g: &dreamland_core::blocks::farm::Farm| ids(g.item)[g.state as usize + 1];
         match g.map(|g| (g.item, g)) {
             Some(("trough", g)) if name == "wheat" && g.state < 4 && self.change(p, next(g)) => {
@@ -622,7 +627,10 @@ impl Game {
                 return;
             }
             Some(("composter", g)) => {
-                let green = COMPOST.contains(&name) || FLOWERS.contains(&name) || PLANTS.iter().any(|p| p.0 == name);
+                let green = COMPOST.contains(&name)
+                    || FLOWERS.contains(&name)
+                    || PLANTS.iter().any(|p| p.0 == name)
+                    || item.and_then(Item::block).is_some_and(is_sapling);
                 if green && self.change(p, next(g)) {
                     return self.spend(id, slot, None);
                 }

@@ -1,5 +1,26 @@
 [
   {
+    "version": "2.4.0",
+    "en": [
+      "Saplings of five trees: oak, birch, spruce, acacia and willow. They sometimes drop from the leaves of their own tree. Plant one on soil and in 5 to 10 minutes it grows into a real tree. Fertilizer speeds it up.",
+      "A spruce sapling planted on snowy ground grows into a snowy spruce. A sapling waits if there is no room for the trunk, and it never breaks what you have built.",
+      "Turf is alive now: put a block on it and in 30 to 60 seconds it turns into dirt, and dirt next to turf grows over. This only happens where players have dug or built.",
+      "Holding Shift now keeps you on the edge of a block, also at corners and at a very high frame rate.",
+      "The hand sways a little in first person: with your breath when you stand and with your steps when you walk.",
+      "Everyone in an online game needs 2.4.0: versions 2.3.0 and older cannot connect to it.",
+      "Once you have played a world in 2.4.0, do not open it in older versions: they do not know about saplings."
+    ],
+    "ru": [
+      "Саженцы пяти деревьев: дуба, берёзы, ели, акации и ивы. Они иногда выпадают из листвы своего дерева. Посадите саженец на землю, и за 5–10 минут вырастет настоящее дерево. Удобрение ускоряет рост.",
+      "На заснеженной земле из саженца ели вырастет ель в снегу. Если стволу не хватает места, саженец ждёт, а ваших построек дерево не ломает.",
+      "Дёрн теперь живой: поставьте на него блок, и через 30–60 секунд он станет землёй, а земля рядом с дёрном зарастает. Так бывает только там, где игроки копали или строили.",
+      "Зажатый Shift теперь надёжно держит на краю блока, в том числе на углах и при очень высоком FPS.",
+      "Рука от первого лица слегка качается: на месте от дыхания, на ходу в такт шагам.",
+      "Для игры по сети у всех должна быть 2.4.0: версии 2.3.0 и старше к ней не подключаются.",
+      "Мир, в котором вы играли в 2.4.0, не открывайте в старых версиях: они не знают саженцев."
+    ]
+  },
+  {
     "version": "2.3.0",
     "en": [
       "New land: cliffs, overhangs, terraces and wider caves. In worlds you already have, the land around everything you built stays as it was, and further out it turns smoothly into the new one.",

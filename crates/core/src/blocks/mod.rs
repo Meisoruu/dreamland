@@ -11,6 +11,7 @@ pub mod land;
 mod lantern;
 pub mod logs;
 pub mod roots;
+pub mod saplings;
 pub mod shapes;
 
 use std::collections::HashMap;
@@ -231,6 +232,9 @@ pub fn placeable(id: Id) -> bool {
         for g in land::GROUNDS.iter().map(|g| g.name).chain(land::PLANTS.iter().map(|p| p.0)) {
             out[t.by_name[g] as usize] = true;
         }
+        for id in saplings::all() {
+            out[id as usize] = true;
+        }
         out
     });
     LIST.get(id as usize).copied().unwrap_or(false)
@@ -334,6 +338,7 @@ fn build() -> Tables {
     campfire::install(&mut b);
     caves::install_newest(&mut b);
     logs::install(&mut b);
+    saplings::install(&mut b);
     finish(b)
 }
 

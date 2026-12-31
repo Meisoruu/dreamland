@@ -297,12 +297,11 @@ static TOOLS: LazyLock<HashMap<&'static str, Tool>> = LazyLock::new(|| {
     out
 });
 
-/// Стеклянная бутылка по частям: стекло, шнурок на горлышке, пробка. Дно в нуле, вверх по Y
-pub fn bottle() -> [Tool; 3] {
+/// Стеклянная бутылка по частям: стекло и пробка. Дно в нуле, вверх по Y
+pub fn bottle() -> [Tool; 2] {
     let cork = include_bytes!("../data/bottle_cork.png");
     [
         read(include_bytes!("../data/bottle_glass.bin"), include_bytes!("../data/bottle_glass.png")),
-        read(include_bytes!("../data/bottle_cord.bin"), cork),
         read(include_bytes!("../data/bottle_cork.bin"), cork),
     ]
 }

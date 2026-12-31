@@ -7,9 +7,10 @@ pub mod generator;
 pub mod land;
 pub mod places;
 pub mod search;
+pub mod terrain;
 pub mod trees;
 
-pub use generator::{Chunk, Features, Generator, Spawn};
+pub use generator::{Chunk, Features, Generator, Rules, Spawn};
 
 use crate::blocks::Id;
 use crate::config::CHUNK_VOLUME;

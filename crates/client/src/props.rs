@@ -64,8 +64,8 @@ pub struct Props {
     /// Надетые вещи по частям; второе — для тонких рук. `true` — часть светится сама
     worn: HashMap<(Item, bool), Vec<(Limb, bool, MeshId)>>,
     models: around::Models,
-    /// Бутылка: стекло, шнурок, пробка; треугольник воды
-    bottle: [(MeshId, PictureId); 3],
+    /// Бутылка: стекло и пробка; треугольник воды
+    bottle: [(MeshId, PictureId); 2],
     drop: MeshId,
     /// Объёмная еда по числу укусов
     food: HashMap<(Item, usize), (MeshId, PictureId)>,
@@ -240,16 +240,26 @@ impl Props {
     /// Бутылка с водой: сначала вода и пробка, поверх — стекло
     fn pour(&mut self, b: &Bottle, light: Rgb, near: bool) {
         let look = Dress { light, lit: near, fog: !near, ..PLAIN };
-        let [glass, cord, cork] = self.bottle;
+        let [glass, cork] = self.bottle;
         self.put(glass.0, glass.1, b.at, Dress { paint: Paint::Glass, ..look });
-        self.put(cord.0, cord.1, b.at, look);
         if let Some(place) = b.cork {
             self.put(cork.0, cork.1, place, look);
         }
         let turn = b.at.matrix3;
         let up = (turn.transpose() * b.up).normalize_or(DVec3::Y);
         let [deep, top] = (if b.dirty { [0x6b_6a35, 0x94_9250] } else { [0x3f_9ede, 0x9a_dcff] }).map(hex);
-        for f in flask::water(b.level, up) {
+        let faces = flask::water(b.level, up);
+        let eye = turn.transpose() * (self.eye - b.at.translation);
+        // Пузырьки идут от горлышка вверх, пока не дойдут до поверхности
+        let surface = faces.iter().find(|f| f.top).map_or(f64::MIN, |f| f.at[0].dot(up));
+        let bubbles = b.fizz.into_iter().flat_map(|t| flask::bubbles(t, up, eye)).filter(|(p, _)| p.dot(up) < surface);
+        let bubbles = bubbles.map(|(p, side)| (b.at.transform_point3(p), side, 0.75));
+        for (p, side, pale) in bubbles.chain(b.drips.into_iter().flatten().map(|(p, side)| (p, side, 0.1))) {
+            let place = DAffine3::from_scale_rotation_translation(DVec3::splat(side), DQuat::IDENTITY, p);
+            let light = std::array::from_fn(|k| (top[k] + (1.0 - top[k]) * pale) * light[k]);
+            self.put(self.cube, self.white, place, Dress { light, fog: !near, ..PLAIN });
+        }
+        for f in faces {
             let normal = (turn * f.normal).normalize();
             // Бока светлее к свету: слева-сверху, как у руки
             let shade = 0.82 + 0.26 * normal.dot(DVec3::new(-0.457, 0.762, 0.457));
@@ -279,7 +289,11 @@ impl Props {
             // В руке у модели игрока: стоит в кулаке, вода по горизонту
             let at = hand * DAffine3::from_translation(DVec3::new(0.0, -0.1, 0.0));
             let (level, dirty) = item.info().dirty.map_or((0.0, false), |d| (1.0, d));
-            return self.pour(&Bottle { at, cork: Some(at), level, dirty, up: DVec3::Y }, light, near);
+            return self.pour(
+                &Bottle { at, cork: Some(at), level, dirty, up: DVec3::Y, fizz: None, drips: [None; 6] },
+                light,
+                near,
+            );
         }
         let turn = DQuat::from_rotation_y(-0.55);
         let place = |size: f64, up: f64| {

@@ -8,7 +8,7 @@ const fn features(flora: bool, version: u8, trees: bool, land: u8) -> Features {
     Features { flora, version, trees, land }
 }
 /// Последние миры прежней игры
-const NEW: Features = Features { version: 3, ..Features::NEW };
+const NEW: Features = features(true, 3, true, 2);
 const OLD5: Features = features(true, 3, true, 1);
 const OLD4: Features = features(true, 3, false, 1);
 const OLD3: Features = features(true, 2, false, 1);

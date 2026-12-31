@@ -10,7 +10,7 @@ blender -b --factory-startup -P tools/make-diamond-tools.py (из корня п�
 """
 import json
 import struct
-from math import cos, hypot, pi, sin
+from math import atan2, cos, hypot, pi, sin
 from pathlib import Path
 
 import bmesh
@@ -481,58 +481,42 @@ def hoe():
     return m
 
 
-# ---------- бутылка: стекло, пробка с шнурком. Форма полости повторена в crates/client/src/flask.rs
+# ---------- бутылка: гладкое стекло и пробка, без лишнего. Форма полости повторена в crates/client/src/flask.rs
 def bottle():
+    TALL = 0.262
     px = np.zeros((64, 64, 4), 'f')
-    for y in range(64):
-        for x in range(64):
-            c, a = 0xbfe9f2, 0.2
-            if x % 8 == 0:
-                c, a = 0xe9fdff, 0.42  # рёбра
-            if x in (10, 11, 13) and 8 < y < 56:
-                c, a = 0xffffff, 0.4  # блик
-            if x in (43, 44) and 14 < y < 46:
-                c, a = 0xffffff, 0.3
-            if y >= 58:
-                c, a = 0x9fd3df, 0.6  # толстое дно и венчик
-            px[y, x] = (*rgb(c), a)
+    px[:] = (*rgb(0xcdeef6), 0.17)
+    px[23:50, 20:22] = (*rgb(0xffffff), 0.5)  # один блик: полоска на грани слева спереди
+    px[58:] = (*rgb(0xd8f3f9), 0.42)  # дно и край горлышка
     glass = Model('bottle_glass', picture('bottle_glass', px), 64)
-    profile = [(0.0, 0.054), (0.012, 0.066), (0.172, 0.066), (0.206, 0.048), (0.228, 0.026), (0.272, 0.024), (0.276, 0.032), (0.294, 0.032)]
+    outside = [(0.0, 0.054), (0.009, 0.06), (0.176, 0.06), (0.214, 0.0265), (TALL, 0.0265)]
 
     def around(face, corners, n):
-        thick = max(c[1] for c in corners) <= 0.0121 or min(c[1] for c in corners) >= 0.271
-        k = face % 8
-        left = k * 8
         ys = [c[1] for c in corners]
-        if max(ys) - min(ys) < 1e-5:
+        if max(ys) < 0.01 or min(ys) > TALL - 0.001:
             return [(20 + c[0] * 80, 61 + c[2] * 20) for c in corners]
-        out = []
-        for i, c in enumerate(corners):
-            v = 62.5 - 4 * (c[1] - min(ys)) / (max(ys) - min(ys)) if thick else 57 - c[1] / 0.294 * 54
-            out.append((left + (0.1 if i in (0, 3) else 7.9), v))
-        return out
+        left = face % 8 * 8
+        if face >= 8 * len(outside):
+            left = 32  # изнутри горлышка блика нет
+        side = lambda c: (atan2(c[2], c[0]) - pi / 8 - face % 8 * pi / 4 + pi) % (2 * pi) - pi  # 0 — левый край грани, π/4 — правый
+        return [(left + min(max(side(c) / (pi / 4), 0.02), 0.98) * 8, 56 - c[1] / TALL * 55) for c in corners]
 
-    glass.loft('Стекло', [ring((0, y), (0, 1), r, r) for y, r in profile] + [ring((0, y), (0, 1), r, r) for y, r in [(0.294, 0.021), (0.262, 0.019)]], around, False)
+    glass.loft('Стекло', [ring((0, y), (0, 1), r, r) for y, r in outside + [(TALL, 0.021), (0.236, 0.0205)]], around, False)
     glass.add('Дно', ring((0, 0.0), (0, 1), 0.054, 0.054), [tuple(range(8))], around, False)
 
     cork = Model('bottle_cork', picture('bottle_cork', cork_picture()), 32)
-    side = lambda face, corners, n: [(1 + (c[0] + c[2] + 0.06) * 120 % 14, 14 - (c[1] - 0.25) * 110) if abs(n[1]) < 0.7 else (8 + c[0] * 200, 7 + c[2] * 200) for c in corners]
-    cork.loft('Пробка', [ring((0, y), (0, 1), r, r) for y, r in [(0.254, 0.018), (0.294, 0.0205), (0.33, 0.0235), (0.337, 0.02)]], side)
-    band = lambda face, corners, n: [(17 + (c[0] * 90 + c[2] * 90 + 7) % 14, 8 - (c[1] - 0.24) * 300) for c in corners]
-    glass_cord = Model('bottle_cord', cork.material, 32)
-    glass_cord.loft('Шнурок', [ring((0, y), (0, 1), r, r) for y, r in [(0.232, 0.026), (0.236, 0.031), (0.246, 0.031), (0.25, 0.026)]], band, False)
-    return [glass, cork, glass_cord]
+    side = lambda face, corners, n: [(1 + (c[0] + c[2] + 0.06) * 120 % 14, 14 - (c[1] - 0.23) * 110) if abs(n[1]) < 0.7 else (8 + c[0] * 200, 7 + c[2] * 200) for c in corners]
+    cork.loft('Пробка', [ring((0, y), (0, 1), r, r) for y, r in [(0.232, 0.0185), (TALL, 0.0205), (0.292, 0.0225)]], side)
+    return [glass, cork]
 
 
 def cork_picture():
+    """Почти ровный цвет: две близкие плашки."""
     px = np.ones((32, 32, 4), 'f')
-    dots = rng.random((32, 32))
+    tone = mosaic(32, 32, 7, 4)
     for y in range(32):
         for x in range(32):
-            c = [0xa77548, 0xb98755, 0xc99a66][int(dots[y, x] * 2.99)] if x < 16 else [0xa88a56, 0xd2b67c, 0xeed9a4][(x + 2 * y) // 2 % 3]
-            if x < 16 and dots[y, x] > 0.94:
-                c = 0x7c5230
-            px[y, x, :3] = rgb(c)
+            px[y, x, :3] = rgb(0xc39a6c if tone[y, x] < 0.6 else 0xcca578)
     return px
 
 

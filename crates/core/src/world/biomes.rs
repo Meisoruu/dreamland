@@ -16,6 +16,7 @@ pub const SAVANNA: u8 = 12;
 pub const RED_DESERT: u8 = 13;
 pub const LAKE: u8 = 14;
 pub const SNOW_HILLS: u8 = 15;
+pub const RIVER: u8 = 16;
 
 pub struct Biome {
     pub name: &'static str,
@@ -33,7 +34,7 @@ const fn biome(name: &'static str, woods: bool, songs: bool, cold: bool, dry: bo
     Biome { name, woods, songs, cold, dry }
 }
 
-pub static BIOMES: [Biome; 16] = [
+pub static BIOMES: [Biome; 17] = [
     biome("Океан", false, false, false, false),
     biome("Пляж", false, false, false, false),
     biome("Равнины", false, true, false, false),
@@ -50,4 +51,5 @@ pub static BIOMES: [Biome; 16] = [
     biome("Красная пустыня", false, false, false, true),
     biome("Озеро", false, true, false, false),
     biome("Снежные горы", false, false, true, false),
+    biome("Река", false, true, false, false),
 ];

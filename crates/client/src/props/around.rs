@@ -1,6 +1,6 @@
 //! Живое и летучее вокруг: овцы, коровы, куры, враги, частицы, погода, огонь, тени вещей и столбы над местами смерти.
 
-use dreamland_art::mobs;
+use dreamland_art::mobs::{self, Skin};
 use dreamland_art::shelf::{Cast, MeshId, Paint, PictureId, PuppetId, Shelf};
 use dreamland_core::blocks::shapes::Blocks;
 use dreamland_core::blocks::tables;
@@ -17,6 +17,7 @@ use crate::figure::at;
 use crate::gauge::Gauge;
 use crate::light::Rgb;
 use crate::mobs::bones::EYE;
+use crate::mobs::model::Part;
 use crate::mobs::{cow, flock};
 use crate::particles::Pool;
 use crate::session::Session;
@@ -24,6 +25,9 @@ use crate::studio::Studio;
 
 /// Раненый враг вспыхивает
 const RED: u32 = 0xff_3731;
+/// Ореолы глаз: у скелета и у Сумрачника
+const COLD: Rgb = [16.0 / 255.0, 225.0 / 255.0, 1.0];
+const AMBER: Rgb = [1.0, 0.53, 0.085];
 /// Пламя костра ярче белого: на высокой графике вокруг ореол
 const FLAME: f64 = 1.12;
 const FLAME_FPS: f64 = 11.0;
@@ -42,7 +46,9 @@ pub struct Models {
     cow: PuppetId,
     grain: PictureId,
     foe: MeshId,
-    bones: PictureId,
+    /// Модели из Blockbench: общий куб и картинки по порядку `Skin::ALL`
+    skin: MeshId,
+    skins: [PictureId; 3],
     blade: (MeshId, PictureId),
     halo: (MeshId, PictureId),
     sprites: PictureId,
@@ -64,7 +70,8 @@ impl Models {
             cow: mobs::cow(s),
             grain: s.picture(mobs::grain()),
             foe: s.mesh(mobs::foe_cube()),
-            bones: s.picture(mobs::bones()),
+            skin: s.mesh(mobs::skin_cube()),
+            skins: Skin::ALL.map(|k| s.picture(k.picture())),
             blade,
             halo,
             sprites: s.picture(mobs::sprites()),
@@ -200,27 +207,48 @@ impl Props {
         match &f.body.rig {
             Rig::Plain(r) => {
                 for (p, &place) in r.parts.iter().zip(&f.body.places) {
-                    let color = if p.glow { p.color } else { times(p.color, light) };
-                    self.put(self.models.foe, self.models.grain, place, Dress { light: hurt(color), ..PLAIN });
+                    let color = hurt(if p.glow { p.color } else { times(p.color, light) });
+                    let Some(tile) = p.tile else {
+                        self.put(self.models.foe, self.models.grain, place, Dress { light: color, ..PLAIN });
+                        continue;
+                    };
+                    self.brick(Skin::Dusk, tile, place, color);
+                    if p.glow && light[1] < 0.65 {
+                        let place = place * DAffine3::from_scale(DVec3::new(0.33, 0.64, 1.0));
+                        self.halo(place, AMBER, 0.65 - light[1]);
+                    }
                 }
             }
             Rig::Bony(r) => {
-                for (p, &place) in r.parts.iter().zip(&f.body.places) {
-                    let color = if p.glow { [r.glow; 3] } else { light.map(|c| c * p.light) };
-                    let look = Dress { light: hurt(color), uv: mobs::bone_spot(p.tile), ..PLAIN };
-                    self.put(self.models.foe, self.models.bones, place, look);
-                    if p.glow && p.tile == EYE && r.glow > 0.0 {
-                        let (mesh, picture) = self.models.halo;
-                        let shine = r.glow * (1.15 - 0.75 * light[1].min(1.0));
-                        self.put(mesh, picture, place, Dress { paint: Paint::Glow, light: [shine; 3], ..PLAIN });
-                    }
+                self.bricks(Skin::Skeleton, &r.parts, &f.body.places, r.glow, light, hurt);
+                let eyes = r.parts.iter().zip(&f.body.places).filter(|(p, _)| p.glow && p.tile == EYE && r.glow > 0.0);
+                for (_, &place) in eyes {
+                    self.halo(place, COLD, r.glow * (1.15 - 0.75 * light[1].min(1.0)));
                 }
                 if let Some(place) = f.body.blade {
                     let (mesh, picture) = self.models.blade;
                     self.put(mesh, picture, place, Dress { light: hurt(light), ..PLAIN });
                 }
             }
+            Rig::Rocky(r) => self.bricks(Skin::Crag, &r.parts, &f.body.places, r.glow, light, hurt),
         }
+    }
+
+    /// Коробки модели из Blockbench
+    fn bricks(&mut self, skin: Skin, parts: &[Part], places: &[DAffine3], glow: f64, light: Rgb, hurt: impl Fn(Rgb) -> Rgb) {
+        for (p, &place) in parts.iter().zip(places) {
+            let color = if p.glow { [glow; 3] } else { light.map(|c| c * p.light) };
+            self.brick(skin, p.tile, place, hurt(color));
+        }
+    }
+
+    fn brick(&mut self, skin: Skin, tile: u32, place: DAffine3, light: Rgb) {
+        self.put(self.models.skin, self.models.skins[skin as usize], place, Dress { light, uv: skin.spot(tile), ..PLAIN });
+    }
+
+    fn halo(&mut self, place: DAffine3, color: Rgb, shine: f64) {
+        let (mesh, picture) = self.models.halo;
+        self.put(mesh, picture, place, Dress { paint: Paint::Glow, light: color.map(|c| c * shine), ..PLAIN });
     }
 
     fn particles(&mut self, s: &Session, pool: &Pool) {

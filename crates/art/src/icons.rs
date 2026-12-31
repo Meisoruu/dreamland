@@ -240,10 +240,10 @@ fn flat(item: Item) -> Sheet {
         s.rows(rows, ink, 1);
     } else if let Some((rows, ink)) = d::gear(id) {
         s.rows(rows, ink, 0);
-    } else if let Some([top, water, dark, mud]) = match id {
-        "bottle" => Some([GLASS, GLASS, [160, 205, 222, 153], GLASS]),
-        "bottle_dirty" => Some([0x9a_9450, 0x70_6b36, 0x50_4b25, 0x3a_3719].map(grey)),
-        "bottle_clean" => Some([0xc8_efff, 0x5a_b6ef, 0x3a_8bd0, 0x5a_b6ef].map(grey)),
+    } else if let Some([top, water, dark]) = match id {
+        "bottle" => Some([GLASS, GLASS, [160, 205, 222, 153]]),
+        "bottle_dirty" => Some([0x9a_9450, 0x70_6b36, 0x50_4b25].map(grey)),
+        "bottle_clean" => Some([0xc8_efff, 0x5a_b6ef, 0x3a_8bd0].map(grey)),
         _ => None,
     } {
         for (y, row) in d::BOTTLE.iter().enumerate() {
@@ -257,7 +257,6 @@ fn flat(item: Item) -> Sheet {
                     b's' => top,
                     b'x' => water,
                     b'X' => dark,
-                    b'd' => mud,
                     _ => continue,
                 };
                 s.rect(x as i32, y as i32, 1, 1, c);

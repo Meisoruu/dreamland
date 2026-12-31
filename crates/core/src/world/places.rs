@@ -460,9 +460,12 @@ impl Generator {
         use features::mine as f;
         let sp = self.spawn_point();
         let yf = site.floor;
+        // В новой земле под нависшей скалой пусто: считаем только сплошную породу
+        let mut firm = HashMap::new();
         let mut height = |k: i32, j: i32| {
             let (x, z) = site.at(k, j);
-            col.at(x, z).h
+            let h = col.at(x, z).h;
+            *firm.entry((x, z)).or_insert_with(|| self.firm_height(x, z, h))
         };
         // Самый низкий столбец среза шириной 2w + 1
         let low =

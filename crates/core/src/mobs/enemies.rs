@@ -349,6 +349,84 @@ const SWORDSMAN: Species = Species {
     ..SKELETON
 };
 
+/// Приём Камнеспина. Сервер и показ отсчитывают его части от одних и тех же отметок
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Blow {
+    /// Взмах рукой поперёк
+    Sweep,
+    /// Обеими руками по земле: волна вокруг
+    Slam,
+    /// Таран
+    Rush,
+}
+
+/// Времена и сила приёма
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct BlowRules {
+    pub wind: f64,
+    pub contact: f64,
+    pub attack: f64,
+    pub recover: f64,
+    pub range: f64,
+    pub damage: f64,
+    pub push: f64,
+    /// Достаёт, пока косинус угла от взгляда не меньше
+    pub arc: f64,
+}
+
+impl Blow {
+    pub const ALL: [Self; 3] = [Self::Sweep, Self::Slam, Self::Rush];
+    /// Таран: скорость, с какого и до какого расстояния, раз во сколько секунд
+    pub const RUSH_SPEED: f64 = 8.0;
+    pub const RUSH_FROM: f64 = 3.6;
+    pub const RUSH_TO: f64 = 6.0;
+    pub const RUSH_EVERY: f64 = 6.0;
+
+    /// Имя в сети
+    pub fn key(self) -> &'static str {
+        ["sweep", "slam", "rush"][self as usize]
+    }
+
+    pub fn find(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|b| b.key() == key)
+    }
+
+    pub const fn rules(self) -> &'static BlowRules {
+        match self {
+            Self::Sweep => &BlowRules {
+                wind: 0.5,
+                contact: 0.2,
+                attack: 0.45,
+                recover: 0.65,
+                range: 2.35,
+                damage: 5.0,
+                push: 1.1,
+                arc: 0.28,
+            },
+            Self::Slam => &BlowRules {
+                wind: 0.8,
+                contact: 0.3,
+                attack: 0.5,
+                recover: 0.9,
+                range: 3.05,
+                damage: 7.0,
+                push: rules::WAVE,
+                arc: -1.0,
+            },
+            Self::Rush => &BlowRules {
+                wind: 0.8,
+                contact: 0.0,
+                attack: 0.65,
+                recover: 0.95,
+                range: 1.65,
+                damage: CRAG.damage,
+                push: 1.6,
+                arc: 0.55,
+            },
+        }
+    }
+}
+
 /// Что делает
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum State {

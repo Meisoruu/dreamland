@@ -5,11 +5,15 @@ use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::f64::consts::PI;
 use std::rc::Rc;
+use std::sync::Arc;
 
-use super::biomes::{BEACH, DESERT, FOREST, HILLS, OCEAN, PLAINS};
+use super::biomes::{BEACH, DESERT, FOREST, HILLS, OCEAN, PLAINS, SNOW_HILLS};
 use super::caves::Caves;
 use super::land::{LandGen, Plant};
 use super::places::{Place, Plan, crown_gap};
+use super::terrain::Terrain;
+use super::terrain::blend::Past;
+use super::terrain::density::Line as Density;
 use super::trees::{self, MARGIN, Wood};
 use super::{Blocks, Column, block_index, empty_blocks};
 use crate::blocks::{self as b, Id, tables};
@@ -31,12 +35,45 @@ pub struct Features {
     pub version: u8,
     /// Деревья с ветвями
     pub trees: bool,
-    /// 2 — земля новых миров, 1 — прежняя
+    /// 1 — самая первая земля, 2 — с поясами климата (до 2.2.0), 3 — из плотности
     pub land: u8,
 }
 
 impl Features {
-    pub const NEW: Self = Self { flora: true, version: 4, trees: true, land: 2 };
+    pub const NEW: Self = Self { flora: true, version: 4, trees: true, land: 3 };
+}
+
+/// Всё, что нужно, кроме зерна, чтобы построить мир
+#[derive(Clone, PartialEq, Debug)]
+pub struct Rules {
+    pub features: Features,
+    /// Мир начат до новой земли: клетки, где осталась прежняя. Вокруг них — новая
+    pub old: Option<Arc<[(i32, i32)]>>,
+}
+
+impl Rules {
+    pub const NEW: Self = Self { features: Features::NEW, old: None };
+}
+
+impl From<Features> for Rules {
+    fn from(features: Features) -> Self {
+        Self { features, old: None }
+    }
+}
+
+/// Что нового в толще столбца: шумовые пещеры и пласты
+pub struct Dense {
+    hollow: Option<Density>,
+    roof: i32,
+    pub bedded: bool,
+}
+
+impl Dense {
+    /// Пусто ли на высоте y под поверхностью h
+    #[inline]
+    pub fn hollow(&self, y: i32, h: i32) -> bool {
+        y > 4 && h - y >= self.roof && self.hollow.as_ref().is_some_and(|l| l.at(y) > 0.0)
+    }
 }
 
 /// Шумы мира. Порядок создания менять нельзя: на нём держатся все миры
@@ -106,7 +143,12 @@ pub struct Generator {
     pub offset: i32,
     pub sea: i32,
     pub noises: Noises,
+    /// Климат, растения и прослойки со второй земли
     pub(super) ground: Option<LandGen>,
+    /// Третья земля
+    terrain: Option<Terrain>,
+    /// Прежняя земля обжитых мест и как её строить
+    past: Option<Past>,
     /// Есть в мирах со второй версии пещер
     pub caves: Option<Caves>,
     plans: RefCell<HashMap<PlanKey, Option<Rc<Plan>>>>,
@@ -157,19 +199,88 @@ fn put(data: &mut Blocks, x: i32, y: i32, z: i32, id: Id, over_leaves: bool) {
 }
 
 impl Generator {
-    pub fn new(seed: i32, features: Features) -> Self {
+    pub fn new(seed: i32, rules: impl Into<Rules>) -> Self {
+        let Rules { mut features, old } = rules.into();
+        let past = old.map(|cells| Past::new(Generator::new(seed, features), &cells));
+        if past.is_some() {
+            features.land = Features::NEW.land;
+        }
         let offset = if features.version >= 3 { DEPTH } else { 0 };
         let sea = SEA_LEVEL + offset;
         let mut rand = Mulberry32::new(seed as u32);
         let noises = Noises::new(&mut rand);
-        let ground = (features.land == 2).then(|| LandGen::new(seed, sea, offset, &mut rand));
+        let ground = (features.land >= 2).then(|| LandGen::new(seed, sea, offset, &mut rand));
+        let terrain = (features.land >= 3).then(|| Terrain::new(seed, offset));
         let caves = (features.version >= 2).then(Caves::default);
-        Self { seed, features, offset, sea, noises, ground, caves, plans: RefCell::default(), spawn: OnceCell::new() }
+        Self {
+            seed,
+            features,
+            offset,
+            sea,
+            noises,
+            ground,
+            terrain,
+            past,
+            caves,
+            plans: RefCell::default(),
+            spawn: OnceCell::new(),
+        }
+    }
+
+    /// Правила, по которым создан
+    pub fn rules(&self) -> Rules {
+        match &self.past {
+            Some(p) => Rules { features: p.generator.features, old: Some(p.land.cells().into()) },
+            None => self.features.into(),
+        }
+    }
+
+    /// Прежний генератор, если по его правилам здесь растут деревья и выглядит земля
+    fn elder(&self, x: i32, z: i32) -> Option<&Generator> {
+        let (past, terrain) = (self.past.as_ref()?, self.terrain.as_ref()?);
+        terrain.elder(past.land.weight(x, z), x, z).then_some(&*past.generator)
+    }
+
+    /// Прежний генератор, если столбец целиком прежний
+    fn untouched(&self, x: i32, z: i32) -> Option<&Generator> {
+        self.past.as_ref().filter(|p| p.land.weight(x, z) <= 0.0).map(|p| &*p.generator)
+    }
+
+    /// Высота, к которой выходят пещеры. Они общие у прежней и новой земли, поэтому в переходе считаются по прежней:
+    /// иначе ход оборвался бы на её краю
+    pub(super) fn cave_height(&self, x: i32, z: i32) -> i32 {
+        match &self.past {
+            Some(p) if p.land.weight(x, z) < 1.0 => p.generator.column(x, z).h,
+            _ => self.column(x, z).h,
+        }
+    }
+
+    pub(super) fn dense(&self, x: i32, z: i32) -> Dense {
+        let Some(terrain) = &self.terrain else { return Dense { hollow: None, roof: 0, bedded: false } };
+        Dense { hollow: Some(terrain.hollow(x, z, self.past.as_ref())), roof: terrain.roof(), bedded: self.elder(x, z).is_none() }
+    }
+
+    /// До какой высоты порода сплошная, без пустот под нависшей скалой
+    pub(super) fn firm_height(&self, x: i32, z: i32, h: i32) -> i32 {
+        let Some(terrain) = self.terrain.as_ref().filter(|_| self.untouched(x, z).is_none()) else { return h };
+        let line = terrain.line(x, z, self.past.as_ref());
+        (self.sea + 2..h).find(|y| line.at(y - self.offset) <= 0.0).map_or(h, |y| y - 1)
+    }
+
+    /// Столбец почти как [`Self::column`], но намного быстрее: для поиска вдали
+    pub fn rough(&self, x: i32, z: i32) -> Column {
+        match &self.terrain {
+            Some(t) if self.past.as_ref().is_none_or(|p| p.land.weight(x, z) >= 1.0) => t.guess(x, z),
+            _ => self.column(x, z),
+        }
     }
 
     /// Столбец (x, z): высота поверхности, биом и из чего сложен верх
     pub fn column(&self, xi: i32, zi: i32) -> Column {
         let n = &self.noises;
+        if let Some(terrain) = &self.terrain {
+            return terrain.column(xi, zi, self.past.as_ref());
+        }
         if let Some(ground) = &self.ground {
             return ground.column(n, xi, zi);
         }
@@ -208,8 +319,11 @@ impl Generator {
 
     /// Что растёт в столбце: дерево (в новых мирах — порода), кактус или ничего
     pub fn plant_at(&self, x: i32, z: i32, col: &Column) -> Option<Plant> {
+        if let Some(elder) = self.elder(x, z) {
+            return elder.plant_at(x, z, col);
+        }
         if let Some(ground) = &self.ground {
-            return ground.plant_at(&self.noises, x, z, col);
+            return ground.plant_at(&|x, z| self.column(x, z), x, z, col);
         }
         if col.h < self.sea {
             return None;
@@ -226,6 +340,9 @@ impl Generator {
     }
 
     pub fn generate_chunk(&self, cx: i32, cz: i32) -> Chunk {
+        if let Some(past) = self.past.as_ref().filter(|p| p.land.holds(cx, cz)) {
+            return past.generator.generate_chunk(cx, cz);
+        }
         let mut data = empty_blocks();
         let (x0, z0) = (cx * CHUNK as i32, cz * CHUNK as i32);
         let cols: Vec<Column> =
@@ -268,29 +385,121 @@ impl Generator {
                 let foot = (x, col.h + 1, z);
                 let top = match plant {
                     Plant::Cactus => self.cactus(&mut data, foot, wx, wz),
-                    Plant::Tree(wood) => self.tree(&mut data, foot, wx, wz, wood, col.biome, mine.as_deref()),
+                    Plant::Tree(wood) => {
+                        self.elder(wx, wz).unwrap_or(self).tree(&mut data, foot, wx, wz, wood, col.biome, mine.as_deref())
+                    }
                 };
                 max_y = max_y.max(top);
             }
         }
+        let elder = |x: i32, z: i32| self.elder(x0 + x, z0 + z).is_some();
+        max_y = max_y.max(self.grow(&mut data, (x0, z0), &at, &elder));
+        if let Some(past) = &self.past {
+            max_y = max_y.max(past.generator.grow(&mut data, (x0, z0), &at, &|x, z| !elder(x, z)));
+        }
+        Chunk { data, max_y: max_y.min(HEIGHT as i32 - 1), dim: Vec::new() }
+    }
+
+    /// Трава, цветы и грядки там, где не `skip`. Возвращает высоту верхнего растения
+    fn grow<'c>(
+        &self,
+        data: &mut Blocks,
+        (x0, z0): (i32, i32),
+        at: &dyn Fn(i32, i32) -> &'c Column,
+        skip: &dyn Fn(i32, i32) -> bool,
+    ) -> i32 {
+        let mut max_y = 0;
         if let Some(ground) = &self.ground {
-            max_y = max_y.max(ground.plant(&self.noises, &mut data, x0, z0, at));
+            return ground.plant(&|x, z| self.column(x, z), data, (x0, z0), at, skip);
         } else if self.features.flora {
             for z in 0..16 {
                 for x in 0..16 {
+                    if skip(x, z) {
+                        continue;
+                    }
                     let col = at(x, z);
-                    if let Some(id) = self.old_flora(&data, x, z, x0 + x, z0 + z, col) {
+                    if let Some(id) = self.old_flora(data, x, z, x0 + x, z0 + z, col) {
                         data[block_index(x, col.h + 1, z)] = id;
                         max_y = max_y.max(col.h + 1);
                     }
                 }
             }
         }
-        Chunk { data, max_y: max_y.min(HEIGHT as i32 - 1), dim: Vec::new() }
+        max_y
+    }
+
+    /// То же для новой земли: породу держит плотность, под нависшей скалой — воздух
+    fn fill_dense(&self, terrain: &Terrain, data: &mut Blocks, wx: i32, wz: i32, col: &Column) {
+        use features::coal::{FLAT, SCALE, THRESHOLD};
+        let (n, h, k) = (&self.noises, col.h, block_index(wx & 15, 0, wz & 15));
+        let (x, z) = (f64::from(wx), f64::from(wz));
+        let line = terrain.line(wx, wz, self.past.as_ref());
+        let lift = terrain.surface.lift(wx, wz);
+        let bedded = self.elder(wx, wz).is_none();
+        let ore = matches!(col.biome, HILLS | SNOW_HILLS) || (h > self.sea + 12 && !col.layers);
+        let mut gravel = Line::new(&n.gravel, x / 10.0, z / 10.0);
+        let mut coal = ore.then(|| Line::new(&n.coal, x / SCALE, z / SCALE));
+        data[k] = b::BEDROCK;
+        // Сверху вниз: roof — сколько блоков породы над этим, gap — сколько воздуха было над ней
+        let (mut cover, mut gap) = (0, i32::MAX);
+        for yi in (1..=h).rev() {
+            let solid = yi == h || yi <= self.sea + 1 || line.at(yi - self.offset) > 0.0;
+            if !solid {
+                gap = if cover > 0 { 1 } else { gap + 1 };
+                cover = 0;
+                continue;
+            }
+            let y = f64::from(yi);
+            // В щели под скалой почвы нет, на широком уступе — есть
+            let open = gap > 2;
+            let mut id = if cover == 0 && open {
+                col.top
+            } else if cover < col.depth && open {
+                match &self.ground {
+                    Some(ground) if col.layers => ground.layer(wx, yi, wz),
+                    _ => col.filler,
+                }
+            } else {
+                b::STONE
+            };
+            cover += 1;
+            if id == b::STONE {
+                if gravel.over(y / 6.0, 0.5) && h - yi > 3 {
+                    id = b::GRAVEL;
+                } else if yi > self.sea - 12 && coal.as_mut().is_some_and(|c| c.over(y / (SCALE * FLAT), THRESHOLD)) {
+                    id = b::COAL_ORE;
+                } else if bedded {
+                    id = terrain.surface.rock(yi, lift);
+                }
+            }
+            data[k + yi as usize * 256] = id;
+        }
+        if let Some(caves) = &self.caves {
+            caves.carve(self, data, k, wx, wz, h);
+        } else {
+            let dense = self.dense(wx, wz);
+            for yi in 2..=h - 6 {
+                let (u, v, w) = (x / 24.0, f64::from(yi) / 14.0, z / 24.0);
+                let worm = || {
+                    let (p, q) = (n.cave_a.at(u, v, w), n.cave_b.at(u, v, w));
+                    p * p + q * q < 0.008
+                };
+                if dense.hollow(yi, h) || worm() {
+                    data[k + yi as usize * 256] = b::AIR;
+                }
+            }
+        }
     }
 
     /// Земля одного столбца от коренной породы до воды, с пещерами
     fn fill_column(&self, data: &mut Blocks, wx: i32, wz: i32, col: &Column) {
+        if let Some(terrain) = &self.terrain {
+            if let Some(old) = self.untouched(wx, wz) {
+                return old.fill_column(data, wx, wz, col);
+            }
+            self.fill_dense(terrain, data, wx, wz, col);
+            return self.flood(data, wx, wz, col);
+        }
         use features::coal::{FLAT, SCALE, THRESHOLD};
         let n = &self.noises;
         let (h, k) = (col.h, block_index(wx & 15, 0, wz & 15));
@@ -336,7 +545,13 @@ impl Generator {
                 }
             }
         }
-        for y in h + 1..=self.sea {
+        self.flood(data, wx, wz, col);
+    }
+
+    /// Вода и лёд над дном
+    fn flood(&self, data: &mut Blocks, wx: i32, wz: i32, col: &Column) {
+        let k = block_index(wx & 15, 0, wz & 15);
+        for y in col.h + 1..=self.sea {
             data[k + y as usize * 256] = b::WATER;
         }
         if col.ice {
@@ -378,7 +593,10 @@ impl Generator {
                 b::AIR
             };
         }
-        caves.carve(self, scratch, k, x, z, h);
+        match self.untouched(x, z) {
+            Some(old) => old.caves.as_ref().unwrap().carve(old, scratch, k, x, z, h),
+            None => caves.carve(self, scratch, k, x, z, h),
+        }
         for kind in [Place::Mine, Place::Spring] {
             if let Some(plan) = self.plan_at(kind, x, z) {
                 apply(scratch, &plan, (x >> 4, z >> 4), 0);
@@ -488,16 +706,24 @@ impl Generator {
 
     /// Точка появления: ближайшая к (0, 0) суша без деревьев рядом
     pub fn find_spawn(&self) -> Spawn {
+        if let Some(past) = &self.past {
+            return past.generator.spawn_point();
+        }
+        let dry = |c: &Column| c.h > self.sea && c.biome != OCEAN && c.biome != HILLS;
         for r in (0..2000).step_by(6) {
             let steps = (r / 2).max(1);
             for k in 0..steps {
                 let a = (f64::from(k) / f64::from(steps)) * PI * 2.0;
                 let (x, z) = (round(cos(a) * f64::from(r)) as i32, round(sin(a) * f64::from(r)) as i32);
-                let col = self.column(x, z);
-                if col.h <= self.sea || col.biome == OCEAN || col.biome == HILLS {
+                let col = self.rough(x, z);
+                if !dry(&col) {
                     continue;
                 }
-                if r < 1500 && self.ground.as_ref().is_some_and(|g| !g.friendly(&self.noises, x, z, &col)) {
+                if r < 1500 && self.ground.as_ref().is_some_and(|g| !g.friendly(&|x, z| self.rough(x, z), x, z, &col)) {
+                    continue;
+                }
+                let col = self.column(x, z);
+                if !dry(&col) {
                     continue;
                 }
                 let clear = (0..25).all(|i| {
@@ -528,7 +754,15 @@ impl Generator {
         if let Some(plan) = self.plans.borrow().get(&key) {
             return plan.clone();
         }
-        let plan = self.make_plan(kind, ci, cj).map(Rc::new);
+        let plan = match &self.past {
+            // Сооружение, которое видно в прежней земле, остаётся целиком; новое в неё не заходит
+            Some(past) => past
+                .generator
+                .plan(kind, ci, cj)
+                .filter(|p| past.land.sees(&p.bounds))
+                .or_else(|| self.make_plan(kind, ci, cj).filter(|p| !past.land.sees(&p.bounds)).map(Rc::new)),
+            None => self.make_plan(kind, ci, cj).map(Rc::new),
+        };
         let mut plans = self.plans.borrow_mut();
         if plans.len() >= PLAN_CACHE {
             plans.clear();

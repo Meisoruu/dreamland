@@ -79,9 +79,9 @@ fn show(m: &Enemy) -> Value {
     Value::from(out)
 }
 
-fn replay(n: usize, run: &Value, kinds: &[Kind]) {
+fn replay(folder: &str, run: &Value, kinds: &[Kind]) {
     let name = run["name"].as_str().unwrap();
-    let mut w = world(&format!("enemies{n}"), &run["level"]);
+    let mut w = world(folder, &run["level"]);
     for b in list(&run["build"]) {
         assert!(w.set(int(&b[0]), int(&b[1]), int(&b[2]), int(&b[3]) as u16));
     }
@@ -225,27 +225,35 @@ fn replay(n: usize, run: &Value, kinds: &[Kind]) {
     assert_eq!(json!(w.difficulty.key()), run["difficulty"]);
 }
 
-fn runs(which: usize) {
-    let gold = json("enemies.json.gz");
+fn runs(file: &str, which: usize) {
+    let gold = json(file);
     let kinds: Vec<Kind> = list(&gold["kinds"]).iter().map(|k| Kind::find(k.as_str().unwrap()).unwrap()).collect();
-    replay(which, &gold["runs"][which], &kinds);
+    replay(&format!("{file}-{which}"), &gold["runs"][which], &kinds);
 }
+
+/// Камнеспин есть в каждой записи, а бьёт он теперь иначе: сверка — с новой прежней игрой
+const NEW: &str = "enemies-crag.json.gz";
 
 #[test]
 fn night_matches() {
-    runs(0);
+    runs(NEW, 0);
 }
 #[test]
 fn mine_matches() {
-    runs(1);
+    runs(NEW, 1);
 }
 #[test]
 fn cave_matches() {
-    runs(2);
+    runs(NEW, 2);
 }
 #[test]
 fn arena_matches() {
-    runs(3);
+    runs(NEW, 3);
+}
+/// В старой записи пещеры Камнеспин ни разу не ударил: всё остальное осталось прежним
+#[test]
+fn old_cave_matches() {
+    runs("enemies.json.gz", 2);
 }
 
 /// Ровная площадка в небе и один враг на ней

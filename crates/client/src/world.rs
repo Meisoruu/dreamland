@@ -15,7 +15,7 @@ use dreamland_core::items::using::Target;
 use dreamland_core::math::{Point, floor, sign};
 use dreamland_core::mesh::Mesher;
 use dreamland_core::mesh::pack::QuadBits;
-use dreamland_core::world::{Chunk, Features, Generator, block_index};
+use dreamland_core::world::{Chunk, Generator, Rules, block_index};
 
 use crate::crew::{At, Crew, Done, Job, Nine, Ready, build};
 use crate::doors::Moving;
@@ -177,14 +177,15 @@ fn around_of(radius: i32) -> Vec<(At, f64)> {
 
 impl World {
     /// `online` — изменения чанков пришлёт сервер; `begin` — см. [`Crew::new`]
-    pub fn new(seed: i32, features: Features, radius: i32, online: bool, begin: fn()) -> Self {
+    pub fn new(seed: i32, rules: impl Into<Rules>, radius: i32, online: bool, begin: fn()) -> Self {
+        let rules = rules.into();
         Self {
-            generator: Generator::new(seed, features),
+            generator: Generator::new(seed, rules.clone()),
             radius,
             online,
             chunks: HashMap::new(),
             near: around_of(radius),
-            crew: Crew::new(seed, features, begin),
+            crew: Crew::new(seed, rules, begin),
             generating: HashSet::new(),
             building: 0,
             batches: HashMap::new(),

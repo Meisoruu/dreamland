@@ -9,7 +9,7 @@ use std::time::Instant;
 use dreamland_core::mesh::light::Around;
 use dreamland_core::mesh::pack::Packed;
 use dreamland_core::mesh::{Built, Mesher};
-use dreamland_core::world::{Chunk, Features, Generator};
+use dreamland_core::world::{Chunk, Generator, Rules};
 
 pub type At = (i32, i32);
 /// Чанк и восемь соседей
@@ -54,18 +54,18 @@ pub struct Crew {
 
 impl Crew {
     /// `begin` — что сделать потоку в самом начале: уступить процессор кадру
-    pub fn new(seed: i32, features: Features, begin: fn()) -> Self {
+    pub fn new(seed: i32, rules: Rules, begin: fn()) -> Self {
         let count = std::thread::available_parallelism().map_or(2, |n| n.get().saturating_sub(2)).clamp(1, 6);
         let board: Arc<(Mutex<Board>, Condvar)> = Arc::default();
         let (send, done) = channel();
         let threads = (0..count)
             .map(|n| {
-                let (board, send) = (board.clone(), send.clone());
+                let (board, send, rules) = (board.clone(), send.clone(), rules.clone());
                 std::thread::Builder::new()
                     .name(format!("мир {n}"))
                     .spawn(move || {
                         begin();
-                        work(&board, &send, seed, features);
+                        work(&board, &send, seed, rules);
                     })
                     .expect("поток не запустился")
             })
@@ -96,8 +96,8 @@ impl Drop for Crew {
     }
 }
 
-fn work((board, bell): &(Mutex<Board>, Condvar), done: &Sender<Done>, seed: i32, features: Features) {
-    let generator = Generator::new(seed, features);
+fn work((board, bell): &(Mutex<Board>, Condvar), done: &Sender<Done>, seed: i32, rules: Rules) {
+    let generator = Generator::new(seed, rules);
     let mut mesher = Mesher::default();
     loop {
         let job = {

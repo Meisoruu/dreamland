@@ -226,4 +226,6 @@ for (const [n, run] of RUNS.entries()) {
   console.log(`${run.name}: врагов сразу до ${most}, всего ${e.next - 1} (${[...seen].join(', ')}), погибло ${kills}, ударов ${hits}, состояния ${states.size}: ${[...states].join(' ')}, досталось игрокам ${steps.reduce((k, s) => k + s[7].filter((v) => v[0] === 'hurt').length, 0)}, овцам ${steps.reduce((k, s) => k + s[7].filter((v) => v[0] === 'sheep').length, 0)}, света ${list.filter((v) => v[8]).length}, путей ${list.filter((v) => v[14]).length}, груд ${bones.reduce((k, b) => k + b[1].length, 0)}`);
 }
 fs.rmSync(root, { recursive: true });
-saveJson('enemies.json.gz', { kinds: KINDS, runs });
+// Приёмы Камнеспина появились позже, и всюду, где он есть, бой другой. Новые записи — отдельным файлом:
+//   node golden/enemies.mjs <папка новой прежней игры> 1400 20 enemies-crag.json.gz
+saveJson(process.argv[5] ?? 'enemies.json.gz', { kinds: KINDS, runs });

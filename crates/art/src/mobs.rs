@@ -228,23 +228,57 @@ pub fn grain() -> Picture {
     p
 }
 
-/// Плитки костей: четыре в ряду
-pub fn bones() -> Picture {
-    read_png(include_bytes!("../data/skeleton.png")).expect("картинка костей")
+/// Картинки моделей из Blockbench: ячеек по стороне и сам рисунок
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Skin {
+    Skeleton,
+    Dusk,
+    Crag,
 }
 
-/// Место плитки костей: чуть внутрь, соседняя не просвечивает
-pub fn bone_spot(tile: u32) -> [f32; 4] {
-    let at = |n: u32| (n as f32 + 0.0035) / 4.0;
-    [at(tile % 4), at(tile / 4), 0.993 / 4.0, 0.993 / 4.0]
+impl Skin {
+    pub const ALL: [Self; 3] = [Self::Skeleton, Self::Dusk, Self::Crag];
+
+    pub fn picture(self) -> Picture {
+        let png: &[u8] = match self {
+            Self::Skeleton => include_bytes!("../data/skeleton.png"),
+            Self::Dusk => include_bytes!("../data/dusk.png"),
+            Self::Crag => include_bytes!("../data/crag.png"),
+        };
+        read_png(png).expect("картинка моба")
+    }
+
+    fn side(self) -> u32 {
+        [11, 8, 9][self as usize]
+    }
+
+    /// Где на картинке ячейка коробки
+    pub fn spot(self, tile: u32) -> [f32; 4] {
+        let step = 1.0 / self.side() as f32;
+        [(tile % self.side()) as f32 * step, (tile / self.side()) as f32 * step, step, step]
+    }
 }
 
 /// Куб врагов: грани затенены по направлению
 pub fn foe_cube() -> Mesh {
+    shaded_cube(|_| [0.0, 0.0, 1.0, 1.0])
+}
+
+/// Куб, у которого в ячейке картинки у каждой грани своё место: три в ряд, два ряда. Чуть внутрь, соседняя не просвечивает
+pub fn skin_cube() -> Mesh {
+    const IN: f32 = 0.0035;
+    shaded_cube(|side| {
+        let (x, y) = ((side % 3) as f32, (side / 3) as f32);
+        [(x + IN) / 3.0, (y + IN) / 2.0, (x + 1.0 - IN) / 3.0, (y + 1.0 - IN) / 2.0]
+    })
+}
+
+fn shaded_cube(spot: impl Fn(usize) -> [f32; 4]) -> Mesh {
     const SHADE: [f32; 6] = [0.78, 0.66, 1.0, 0.48, 0.91, 0.71];
     let mut m = Mesh::default();
     for (side, k) in SHADE.into_iter().enumerate() {
-        m.quad(face_of([-0.5; 3], [1.0; 3], side), [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]], [k; 3]);
+        let [x0, y0, x1, y1] = spot(side);
+        m.quad(face_of([-0.5; 3], [1.0; 3], side), [[x0, y0], [x1, y0], [x0, y1], [x1, y1]], [k; 3]);
     }
     m
 }
@@ -263,14 +297,13 @@ pub fn bone_blade() -> (Mesh, Picture) {
     (m, t.picture.clone())
 }
 
-/// Узкий ореол в плоскости глазниц
+/// Узкий ореол в плоскости глазниц; белый, цвет — у каждого свой
 pub fn halo() -> (Mesh, Picture) {
     const SIDE: u32 = 32;
     let mut p = Picture::new(SIDE, SIDE);
-    let [r, g, b] = [16.0, 225.0, 255.0].map(|v| encoded(v / 255.0));
     for (x, y) in each(SIDE, SIDE) {
         let far = (f64::from(x) - 15.5).hypot(f64::from(y) - 15.5) / 16.0;
-        p.set(x, y, [r, g, b, (255.0 * (1.0 - far).max(0.0).powf(2.5)) as u8]);
+        p.set(x, y, [255, 255, 255, (255.0 * (1.0 - far).max(0.0).powf(2.5)) as u8]);
     }
     let mut m = Mesh::default();
     let uv = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]];

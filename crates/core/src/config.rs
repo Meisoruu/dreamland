@@ -11,7 +11,7 @@ pub const SEA_LEVEL: i32 = 24;
 pub const WORLD_LIMIT: i32 = 30000;
 /// 31 — алмазная руда и магматическая порода у лавы
 /// 32 — лежачие брёвна
-pub const PROTOCOL: u32 = 32;
+pub const PROTOCOL: u32 = 33;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Секунд в игровых сутках
 pub const DAY_LENGTH: f64 = 600.0;

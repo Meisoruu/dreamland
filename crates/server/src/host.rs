@@ -4,7 +4,7 @@ use std::any::Any;
 use std::collections::HashMap;
 use std::net::Ipv4Addr;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError, TryLockError};
@@ -18,7 +18,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::game::{Conn, Game, Options, Out};
 use crate::net::{self, Net, Wire, lan};
-use crate::safe_file;
+use crate::safe_file::{self, stamp};
 use crate::store::{MAX_MODS, Save, SaveNews, Saved, WorldStore};
 
 const TICK: Duration = Duration::from_millis(50);
@@ -80,6 +80,13 @@ pub struct Setup {
     pub options: Options,
     pub files: safe_file::Options,
     pub max_mods: usize,
+}
+
+/// Куда положить копию мира перед тем, как вокруг него появится новая земля: рядом с мирами, по имени мира
+fn before(dir: &Path) -> Option<PathBuf> {
+    let (root, name) = (dir.parent()?.join(".before-2.3.0"), dir.file_name()?.to_string_lossy().into_owned());
+    let free = root.join(&name);
+    Some(if free.exists() { root.join(format!("{name}-{}", stamp())) } else { free })
 }
 
 impl Setup {
@@ -175,10 +182,16 @@ impl Server {
         };
         let work = move || {
             let local = setup.options.local;
-            let world = match WorldStore::open_with(&setup.dir, setup.legacy, setup.files, setup.max_mods) {
+            let mut world = match WorldStore::open_with(&setup.dir, setup.legacy, setup.files, setup.max_mods) {
                 Ok(world) => world,
                 Err(e) => return drop(ready.send(Err(e.to_string()))),
             };
+            // Не вышло — мир просто остаётся на прежней земле, играть можно
+            if let Some(backup) = before(&setup.dir)
+                && let Err(e) = world.renew(&backup)
+            {
+                log::warn!("Новая земля в этом мире пока не появится: {e}");
+            }
             let (seed, loaded) = (world.seed(), if world.loaded { "мир загружен" } else { "новый мир" });
             let warnings = world.warnings.clone();
             let mut game = Game::new(world, setup.options, host.clock.now());

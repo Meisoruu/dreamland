@@ -1,5 +1,28 @@
 [
   {
+    "version": "2.3.0",
+    "en": [
+      "New land: cliffs, overhangs, terraces and wider caves. In worlds you already have, the land around everything you built stays as it was, and further out it turns smoothly into the new one.",
+      "The skeleton miner, the Dusk and the Crag have new models and textures.",
+      "The Crag has new movements and three attacks: a sweep up close, a slam that sends a wave along the floor, and a charge from a distance. You can jump over the wave and step aside from the charge.",
+      "The water bottle looks simpler, and opening, drinking and filling it are animated more smoothly.",
+      "Walking on snow has its own sound.",
+      "Before a world from an older version is changed, the game saves a full copy of it in the \".before-2.3.0\" folder next to your worlds.",
+      "Everyone in an online game needs 2.3.0: versions 2.2.0 and older cannot connect to it.",
+      "Once you have opened a world in 2.3.0, do not open it in older versions: they would draw the old land there."
+    ],
+    "ru": [
+      "Новая земля: скалы, навесы, уступы и пещеры просторнее. В мирах, которые у вас уже есть, земля вокруг всего построенного остаётся прежней, а дальше плавно переходит в новую.",
+      "У скелета-шахтёра, Сумрачника и Камнеспина новые модели и текстуры.",
+      "У Камнеспина новые движения и три удара: взмах вблизи, удар по земле с волной по полу и таран издалека. Волну можно перепрыгнуть, а от тарана — отойти в сторону.",
+      "Бутылка для воды выглядит проще, а открывают её, пьют и набирают воду плавнее.",
+      "У ходьбы по снегу свой звук.",
+      "Прежде чем изменить мир из старой версии, игра сохраняет его полную копию в папке «.before-2.3.0» рядом с мирами.",
+      "Для игры по сети у всех должна быть 2.3.0: версии 2.2.0 и старше к ней не подключаются.",
+      "Мир, который вы открыли в 2.3.0, не открывайте в старых версиях: они нарисуют там прежнюю землю."
+    ]
+  },
+  {
     "version": "2.2.0",
     "en": [
       "The game now runs on Linux, and there is a separate launcher for it. Linux needs a graphics card with a Vulkan driver and a 64-bit system no older than Ubuntu 22.04 or Debian 12.",

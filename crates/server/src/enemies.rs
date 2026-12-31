@@ -11,7 +11,7 @@ use dreamland_core::config::{DAY_LENGTH, HEIGHT, eye_height};
 use dreamland_core::hash::FastMap;
 use dreamland_core::items::Stack;
 use dreamland_core::math::{Mulberry32, Point, atan2, cos, exp, floor, hash2, hypot2, round, sign, sin};
-use dreamland_core::mobs::enemies::{Difficulty, Kind, Level, Species, State, body, rules as R, skeletons as S};
+use dreamland_core::mobs::enemies::{Blow, Difficulty, Kind, Level, Species, State, body, rules as R, skeletons as S};
 use dreamland_core::physics::fall::landing;
 use dreamland_core::protocol::from_server;
 use dreamland_core::sky::sky_level;
@@ -157,6 +157,10 @@ pub struct Enemy {
     foe: i32,
     scared: bool,
     struck: bool,
+    /// Приём Камнеспина: нынешний, прошлый, и когда можно снова на таран
+    pub blow: Option<Blow>,
+    last: Option<Blow>,
+    rush_at: f64,
     /// Откуда скелет: груда в шахте, место, обычная пещера
     pile: Option<Key>,
     home: Option<Point>,
@@ -211,6 +215,9 @@ impl Enemy {
             foe: 0,
             scared: false,
             struck: false,
+            blow: None,
+            last: None,
+            rush_at: 0.0,
             pile: None,
             home: None,
             cave: false,
@@ -263,6 +270,9 @@ impl Enemy {
             self.age = 0.0;
             self.route.clear();
             self.plan = 0.0;
+            if !matches!(state, State::Attack | State::Recovery) {
+                self.blow = None;
+            }
         }
     }
 
@@ -914,12 +924,11 @@ impl Enemies {
     /// Удар дошёл: кому досталось
     fn strike(&self, s: &mut Scene<'_>, m: &Enemy) {
         let (c, here) = (m.species, m.at());
-        let wave = m.kind == Kind::Crag;
         let damage = round(c.damage * self.level.damage).max(1.0);
         let reaches = |w: &WorldStore, at: Point, id: i32, h: f64| {
             let (dx, dz) = (at.x - here.x, at.z - here.z);
             let d = or(hypot2(dx, dz), 0.001);
-            if (!wave && m.target != id)
+            if m.target != id
                 || d > c.range
                 || at.y - here.y > c.h
                 || here.y - at.y > h + 0.45
@@ -928,12 +937,11 @@ impl Enemies {
                 return None;
             }
             let ahead = (dx * sin(m.yaw) + dz * cos(m.yaw)) / d;
-            (wave || d <= 0.55 || ahead >= R::ARC).then_some((dx / d, dz / d))
+            (d <= 0.55 || ahead >= R::ARC).then_some((dx / d, dz / d))
         };
         for p in &self.players {
             if let Some(dir) = reaches(s.world, p.at, p.id, p.eye() * 0.75) {
-                let power = if wave { R::WAVE } else { 1.0 };
-                s.events.push(Event::Hurt { kind: m.kind, player: p.id, damage, dir, power });
+                s.events.push(Event::Hurt { kind: m.kind, player: p.id, damage, dir, power: 1.0 });
             }
         }
         if m.target < 0 && self.aggressive {
@@ -945,6 +953,120 @@ impl Enemies {
                 s.events.push(Event::Sheep { id, at, dead: dead.then(|| Box::new(a)) });
             }
         }
+    }
+
+    /// Чем бить Камнеспину: рядом — рукой или по земле, на открытом месте — тараном. На уступах — обычный поиск пути
+    fn pick_blow(&self, w: &WorldStore, m: &Enemy, t: Sight) -> Option<Blow> {
+        let here = m.at();
+        let up = (t.at.y - here.y).abs();
+        if t.d <= m.species.range * R::WIND_RANGE && up <= 1.4 {
+            let near = |p: &Player| {
+                p.id != t.id
+                    && p.at.distance(here) < Blow::Slam.rules().range
+                    && (p.at.y - here.y).abs() < 0.55
+                    && visible(w, here, p.at, 0.25, 0.25)
+            };
+            let slam = up < 0.55 && (m.last == Some(Blow::Sweep) || self.players.iter().any(near));
+            return Some(if slam { Blow::Slam } else { Blow::Sweep });
+        }
+        let far = (Blow::RUSH_FROM..=Blow::RUSH_TO).contains(&t.d);
+        let ready = m.state == State::Chase && far && self.time >= m.rush_at;
+        (ready && clear(w, m.species, here, t.at)).then_some(Blow::Rush)
+    }
+
+    /// Приём дошёл: кому досталось. Волна идёт по полу: от неё можно отпрыгнуть, и через разрыв она не проходит
+    fn impact(&self, s: &mut Scene<'_>, m: &Enemy, blow: Blow) -> bool {
+        let (w, a, here, wave) = (s.world, blow.rules(), m.at(), blow == Blow::Slam);
+        let mut hit = false;
+        for p in &self.players {
+            let (dx, dz) = (p.at.x - here.x, p.at.z - here.z);
+            let d = or(hypot2(dx, dz), 0.001);
+            if d > a.range || (p.at.y - here.y).abs() > if wave { 0.55 } else { 1.4 } {
+                continue;
+            }
+            if !wave && (dx * sin(m.yaw) + dz * cos(m.yaw)) / d < a.arc {
+                continue;
+            }
+            let (from, to) = if wave { (0.25, 0.25) } else { (1.35, p.eye() * 0.75) };
+            if !visible(w, here, p.at, from, to) {
+                continue;
+            }
+            let steps = (d * 5.0).ceil();
+            let floor = |k: u32| {
+                let u = f64::from(k) / steps;
+                tables().solid[w.at(here.x + u * dx, round(here.y) - 1.0, here.z + u * dz) as usize] != 0
+            };
+            if wave && !(0..=steps as u32).all(floor) {
+                continue;
+            }
+            let damage = round(a.damage * self.level.damage).max(1.0);
+            s.events.push(Event::Hurt { kind: m.kind, player: p.id, damage, dir: (dx / d, dz / d), power: a.push });
+            hit = true;
+        }
+        hit
+    }
+
+    /// Приём Камнеспина от замаха до отдыха
+    fn pound(&mut self, s: &mut Scene<'_>, m: &mut Enemy, blow: Blow, dt: f64) {
+        let a = blow.rules();
+        if m.state == State::PrepareAttack {
+            // После середины замаха направление уже не меняется, даже если игрок ушёл в сторону
+            let prey = self.players.iter().find(|p| p.id == m.target);
+            let prey = prey.filter(|p| m.age < a.wind * 0.55 && visible(s.world, m.at(), p.at, 1.7, p.eye()));
+            if let Some(p) = prey {
+                let v = self.velocity(p.id);
+                let lead = if blow == Blow::Rush { 0.26 } else { 0.1 };
+                m.face = Some(Point::new(p.at.x + v.0 * lead, p.at.y, p.at.z + v.1 * lead));
+            }
+            self.travel(s, m, dt, 0.0);
+            if !m.alive() || m.age + 1e-6 < a.wind {
+                return;
+            }
+            m.enter(State::Attack);
+            m.struck = false;
+            m.last = Some(blow);
+            if blow == Blow::Rush {
+                m.rush_at = self.time + Blow::RUSH_EVERY;
+            }
+            return;
+        }
+        if blow == Blow::Rush {
+            // Короткие отрезки: при редких шагах не проскочить игрока или край обрыва
+            let mut left = dt.min(a.attack - m.age + dt);
+            m.struck = m.body.ground && self.impact(s, m, blow);
+            while left > 1e-6 && m.body.ground && !m.struck {
+                let step = left.min(0.05);
+                if !clear(s.world, m.species, m.at(), around(m.at(), m.yaw, Blow::RUSH_SPEED * step)) {
+                    break;
+                }
+                self.travel(s, m, step, Blow::RUSH_SPEED);
+                if !m.alive() {
+                    return;
+                }
+                left -= step;
+                m.struck = self.impact(s, m, blow);
+            }
+            if left <= 1e-6 && !m.struck && m.body.ground && m.age + 1e-6 < a.attack {
+                return;
+            }
+            m.v = (0.0, 0.0);
+        } else {
+            self.travel(s, m, dt, 0.0);
+            if !m.alive() {
+                return;
+            }
+            if !m.struck && m.age + 1e-6 >= a.contact {
+                if m.body.ground {
+                    self.impact(s, m, blow);
+                }
+                m.struck = true;
+            }
+            if m.age + 1e-6 < a.attack {
+                return;
+            }
+        }
+        m.enter(State::Recovery);
+        m.cooldown = self.time + a.recover;
     }
 
     /// Где сейчас цель
@@ -991,8 +1113,11 @@ impl Enemies {
         }
         let speed = match m.state {
             State::Flee if self.time < m.until => c.run,
-            State::PrepareAttack | State::Attack => self.fight(s, m, dt),
-            State::Recovery if m.age + 1e-6 < c.recover => {
+            State::PrepareAttack | State::Attack => match m.blow {
+                Some(blow) => return self.pound(s, m, blow, dt),
+                None => self.fight(s, m, dt),
+            },
+            State::Recovery if m.age + 1e-6 < m.blow.map_or(c.recover, |b| b.rules().recover) => {
                 // Отдышаться, не стоя столбом: сместиться вбок, лицом к цели
                 let prey = c.orbit.and_then(|r| Some((r, self.prey(s, m)?)));
                 m.face = prey.map(|p| p.1);
@@ -1086,15 +1211,20 @@ impl Enemies {
                 self.call(m);
             }
         }
+        let crag = m.kind == Kind::Crag;
+        let blow = if crag && m.body.ground { self.pick_blow(s.world, m, t) } else { None };
         if m.state == State::Alert && m.age + 1e-6 < m.delay {
             m.face = Some(t.at);
             return 0.0;
         }
         let up = c.h + if c.leap.is_some() { 0.3 } else { 0.0 };
-        if t.d <= near && m.body.ground && t.at.y - m.at().y <= up && self.reaches(m, t) {
+        if (if crag { blow.is_some() } else { t.d <= near }) && m.body.ground && t.at.y - m.at().y <= up && self.reaches(m, t) {
             m.face = Some(t.at);
             if self.time + 1e-6 >= m.cooldown {
                 m.enter(State::PrepareAttack);
+                if blow.is_some() {
+                    (m.blow, m.v) = (blow, (0.0, 0.0));
+                }
                 m.goal = Some(t.at);
                 return 0.0;
             }
@@ -1312,6 +1442,7 @@ impl Enemies {
                     id: i64::from(m.id),
                     kind: m.kind,
                     armed: m.armed,
+                    blow: m.blow,
                     at: round2(m.at()),
                     yaw: cents(m.yaw),
                     state: m.state,

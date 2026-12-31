@@ -334,7 +334,7 @@ impl Game {
             (title.to_owned(), none.to_owned(), found)
         } else if let Some(biome) = find_biome(what) {
             let name = BIOMES[biome as usize].name;
-            if biome > HILLS && gen_.features.land != 2 {
+            if biome > HILLS && gen_.features.land < 2 {
                 return self.say(id, format!("Биом «{name}» есть только в новых мирах, а этот создан раньше."));
             }
             let found = gen_.locate_biome(biome, x, z, BIOME_FAR);

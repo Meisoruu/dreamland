@@ -482,6 +482,8 @@ function spawnOf(seed) {
 const { OBST_Y0 } = await use("cloud-field.js"), CLOUDS = OBST_Y0 + new WorldStore(path.join(os.tmpdir(), "kubomir-golden-sky"), { log: () => {}, land: 2 }).gen.offset + 1;
 const STEPS = +(process.argv[3] ?? 0);
 const only = process.argv[4];
+// Новой прежней игрой, где у Камнеспина три приёма: <папка> 0 night -crag → talk-night-crag.json.gz
+const mark = process.argv[5] ?? '';
 const RUNS = [
   () => { const seed = 12345, at = spawnOf(seed); return {
     name: 'build', seed, steps: 2400, level: base(seed, { mode: 'creative', time: 60, players: { Аня: player('строитель', at), Боря: player('строитель', { ...at, x: at.x + 2 }) } }),
@@ -590,6 +592,6 @@ for (const make of RUNS) {
   const run = make();
   if (only && run.name !== only) continue;
   if (STEPS) run.steps = Math.min(run.steps, STEPS);
-  saveJson(`${STEPS ? '../target/' : ''}talk-${run.name}.json.gz`, await play(run));
+  saveJson(`${STEPS ? '../target/' : ''}talk-${run.name}${mark}.json.gz`, await play(run));
 }
 process.exit(0);

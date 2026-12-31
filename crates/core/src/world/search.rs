@@ -49,6 +49,9 @@ impl Generator {
                 if x.abs().max(z.abs()) > WORLD_LIMIT {
                     continue;
                 }
+                if self.rough(x, z).biome != biome {
+                    continue;
+                }
                 let col = self.column(x, z);
                 if col.biome == biome {
                     return Some((x, col.h.max(self.sea), z));

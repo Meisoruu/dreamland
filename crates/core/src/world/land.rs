@@ -14,11 +14,11 @@ use crate::math::{Mulberry32, Perlin2, clamp, hash2, round, smoothstep};
 
 const SEA: f64 = SEA_LEVEL as f64;
 /// Климат: пояса от мороза к жаре
-const COLD: f64 = -0.195;
-const HOT: f64 = 0.19;
+pub(super) const COLD: f64 = -0.195;
+pub(super) const HOT: f64 = 0.19;
 
 /// Биом по климату: в каждом поясе — от сухого к влажному
-fn climate(temp: f64, moist: f64) -> u8 {
+pub(super) fn climate(temp: f64, moist: f64) -> u8 {
     if temp < COLD {
         if moist < 0.02 { SNOW } else { SNOW_FOREST }
     } else if temp < -0.08 {
@@ -45,6 +45,9 @@ fn climate(temp: f64, moist: f64) -> u8 {
         }
     }
 }
+
+/// Столбцы земли, на которой растут растения: прежней или новой
+pub type Ground<'a> = &'a dyn Fn(i32, i32) -> Column;
 
 /// Что растёт в столбце крупного
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -291,7 +294,7 @@ impl LandGen {
     }
 
     /// Порода дерева в столбце, кактус или ничего
-    pub fn plant_at(&self, n: &Noises, x: i32, z: i32, col: &Column) -> Option<Plant> {
+    pub fn plant_at(&self, land: Ground, x: i32, z: i32, col: &Column) -> Option<Plant> {
         if col.h < self.sea {
             return None;
         }
@@ -305,7 +308,7 @@ impl LandGen {
             return None;
         }
         // Стволы не стоят вплотную: из соседних побеждает меньшее число
-        if ROUND.iter().any(|&(dx, dz)| hash2(x + dx, z + dz, self.seed) < r) || self.plot_at(n, x, z).is_some() {
+        if ROUND.iter().any(|&(dx, dz)| hash2(x + dx, z + dz, self.seed) < r) || self.plot_at(land, x, z).is_some() {
             return None;
         }
         Some(match other {
@@ -333,19 +336,19 @@ impl LandGen {
     }
 
     /// Грядка, на которую попадает столбец
-    pub fn plot_at(&self, n: &Noises, x: i32, z: i32) -> Option<Plot> {
-        let p = self.plot(n, x.div_euclid(PLOT_CELL), z.div_euclid(PLOT_CELL))?;
+    pub fn plot_at(&self, land: Ground, x: i32, z: i32) -> Option<Plot> {
+        let p = self.plot(land, x.div_euclid(PLOT_CELL), z.div_euclid(PLOT_CELL))?;
         let (dx, dz) = (f64::from(x - p.x), f64::from(z - p.z));
         let edge = 0.72 + hash2(x, z, self.seed ^ 0x6a3) * 0.5;
         ((dx * dx) / p.a + (dz * dz) / p.b <= edge).then_some(p)
     }
 
     /// Грядка клетки (i, j): середина на ровном берегу, вода в 2–5 блоках; вся грядка внутри клетки
-    pub fn plot(&self, n: &Noises, i: i32, j: i32) -> Option<Plot> {
+    pub fn plot(&self, land: Ground, i: i32, j: i32) -> Option<Plot> {
         if let Some(p) = self.plots.borrow().get(&(i, j)) {
             return *p;
         }
-        let p = self.make_plot(n, i, j);
+        let p = self.make_plot(land, i, j);
         let mut plots = self.plots.borrow_mut();
         if plots.len() >= 4096 {
             plots.clear();
@@ -354,7 +357,7 @@ impl LandGen {
         p
     }
 
-    fn make_plot(&self, n: &Noises, i: i32, j: i32) -> Option<Plot> {
+    fn make_plot(&self, land: Ground, i: i32, j: i32) -> Option<Plot> {
         let mut rnd = Mulberry32::from_hash(hash2(i, j, self.seed ^ 0x4c0b));
         if rnd.next() >= PLOT_CHANCE {
             return None;
@@ -363,7 +366,7 @@ impl LandGen {
         for _ in 0..PLOT_TRIES {
             let x = i * PLOT_CELL + 3 + rnd.below(PLOT_CELL - 6);
             let z = j * PLOT_CELL + 3 + rnd.below(PLOT_CELL - 6);
-            let c = self.column(n, x, z);
+            let c = land(x, z);
             if c.h < self.sea
                 || c.h > self.sea + 2
                 || c.temp < COLD
@@ -377,7 +380,7 @@ impl LandGen {
             }
             let water = (2..=PLOT_WATER).find(|d| {
                 ROUND.iter().any(|&(dx, dz)| {
-                    let w = self.column(n, x + dx * d, z + dz * d);
+                    let w = land(x + dx * d, z + dz * d);
                     w.h < self.sea && !w.ice
                 })
             });
@@ -390,8 +393,15 @@ impl LandGen {
     }
 
     /// Всё, что растёт на готовой земле чанка. at(x, z) — столбцы (и на соседние блоки), (x0, z0) — угол.
-    /// Возвращает высоту верхнего растения
-    pub fn plant<'c>(&self, n: &Noises, data: &mut Blocks, x0: i32, z0: i32, at: impl Fn(i32, i32) -> &'c Column) -> i32 {
+    /// Столбцы, где `skip`, не трогает. Возвращает высоту верхнего растения
+    pub fn plant<'c>(
+        &self,
+        land: Ground,
+        data: &mut Blocks,
+        (x0, z0): (i32, i32),
+        at: impl Fn(i32, i32) -> &'c Column,
+        skip: impl Fn(i32, i32) -> bool,
+    ) -> i32 {
         let (sea, t) = (self.sea, tables());
         let mut highest = 0;
         let mut put = |data: &mut Blocks, i: usize, y: i32, id: Id| {
@@ -402,7 +412,7 @@ impl LandGen {
             for x in 0..16 {
                 let col = at(x, z);
                 let h = col.h;
-                if h >= HEIGHT as i32 - 2 {
+                if h >= HEIGHT as i32 - 2 || skip(x, z) {
                     continue;
                 }
                 let (wx, wz) = (x0 + x, z0 + z);
@@ -429,7 +439,7 @@ impl LandGen {
                     continue; // тут пещера, родник или вход в шахту
                 }
                 let open = data[i + 256] == b::AIR;
-                if let Some(plot) = self.plot_at(n, wx, wz).filter(|p| (h - p.h).abs() <= 1) {
+                if let Some(plot) = self.plot_at(land, wx, wz).filter(|p| (h - p.h).abs() <= 1) {
                     data[i] = b::ROOTED_DIRT;
                     if open && hash2(wx, wz, self.seed ^ 0x2be) < PLOT_CROPS {
                         put(data, i + 256, h + 1, plot.crop);
@@ -468,8 +478,8 @@ impl LandGen {
     }
 
     /// Годится ли место для первого появления: рядом деревья и трава, вода не дальше сорока блоков
-    pub fn friendly(&self, n: &Noises, x: i32, z: i32, col: &Column) -> bool {
+    pub fn friendly(&self, land: Ground, x: i32, z: i32, col: &Column) -> bool {
         matches!(col.biome, PLAINS | MEADOW | FOREST | BIRCH)
-            && (1..=5).any(|k| ROUND.iter().any(|&(dx, dz)| self.column(n, x + dx * k * 8, z + dz * k * 8).h < self.sea))
+            && (1..=5).any(|k| ROUND.iter().any(|&(dx, dz)| land(x + dx * k * 8, z + dz * k * 8).h < self.sea))
     }
 }

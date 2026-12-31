@@ -12,7 +12,8 @@ use dreamland_core::blocks::shapes::{Blocks, World};
 use dreamland_core::blocks::*;
 use dreamland_core::items::Stack;
 use dreamland_core::math::{Mulberry32, Point};
-use dreamland_core::mobs::enemies::{Difficulty, Kind, State};
+use dreamland_core::mobs::enemies::{Blow, Difficulty, Kind, State};
+use dreamland_core::protocol::from_server::FromServer;
 use dreamland_server::drops::Drops;
 use dreamland_server::enemies::{Enemies, Enemy, Event, Player, Scene};
 use dreamland_server::graves::{Graves, PER_PLAYER};
@@ -691,5 +692,135 @@ fn a_cloak_and_crouching_hide() {
         let m = t.get(id);
         let noticed = if kind == Kind::Skeleton { m.state != State::Bones } else { m.target == 1 };
         assert_eq!(noticed, seen, "{} за {x} блоков, плащ {sight}, крадётся {sneak}: {:?}", kind.key(), m.state);
+    }
+}
+
+/// Камнеспин и игроки: шаг, приём, кому досталось
+struct Duel {
+    t: Stage,
+    id: i32,
+    who: Vec<Player>,
+    hurt: Vec<(i32, f64)>,
+}
+
+impl Duel {
+    /// До замаха
+    fn new(name: &str, who: &[Player]) -> Self {
+        let mut t = Stage::new(name);
+        let id = t.add(Kind::Crag, 0.0, 0.0);
+        let mut d = Self { t, id, who: who.to_vec(), hurt: Vec::new() };
+        d.until(State::PrepareAttack);
+        d
+    }
+    fn step(&mut self, dt: f64) {
+        let Stage { w, e, flock, fires, random, .. } = &mut self.t;
+        let mut events = Vec::new();
+        let mut s = Scene { world: w, flock, fires, spawns: &[], random, events: &mut events, clock: 0.0 };
+        e.step(&mut s, dt, &self.who, false);
+        for e in events {
+            if let Event::Hurt { player, damage, .. } = e {
+                self.hurt.push((player, damage));
+            }
+        }
+    }
+    fn until(&mut self, state: State) {
+        for _ in 0..100 {
+            if self.me().state == state {
+                return;
+            }
+            self.step(0.05);
+        }
+        panic!("не дождались {state:?}, а только {:?}", self.me().state);
+    }
+    fn me(&self) -> &Enemy {
+        self.t.get(self.id)
+    }
+}
+
+/// Вблизи взмах сменяется ударом по земле, а от волны можно подпрыгнуть
+#[test]
+fn crag_alternates_its_blows() {
+    let mut d = Duel::new("crag-turns", &[p(2.0, 0.0)]);
+    assert_eq!(d.me().blow, Some(Blow::Sweep));
+    d.until(State::Recovery);
+    assert_eq!(d.hurt, [(1, Blow::Sweep.rules().damage)]);
+    d.until(State::PrepareAttack);
+    assert_eq!(d.me().blow, Some(Blow::Slam));
+    d.until(State::Attack);
+    d.who[0].at.y += 0.9;
+    d.until(State::Recovery);
+    assert_eq!(d.hurt.len(), 1);
+}
+
+/// Взмах не достаёт за спиной и сквозь стену
+#[test]
+fn crag_sweep_misses_behind_and_through_walls() {
+    for wall in [true, false] {
+        let mut d = Duel::new(&format!("crag-sweep-{wall}"), &[p(2.0, 0.0)]);
+        d.until(State::Attack);
+        if wall {
+            (0..3).for_each(|up| d.t.block(1, up, 0, STONE));
+        } else {
+            d.who[0].at.x -= 4.0;
+        }
+        d.until(State::Recovery);
+        assert!(d.hurt.is_empty(), "стена {wall}: {:?}", d.hurt);
+    }
+}
+
+/// Против двоих — волна по полу; стена и яма от неё спасают. Приём виден игрокам
+#[test]
+fn crag_slam_runs_along_the_floor() {
+    for obstacle in ["wall", "hole", "open"] {
+        let mut d = Duel::new(&format!("crag-slam-{obstacle}"), &[p(2.0, 0.0), Player { id: 2, ..p(-2.0, 0.0) }]);
+        assert_eq!(d.me().blow, Some(Blow::Slam));
+        let seen = d.t.e.view(&d.t.w, d.who[0].at, false);
+        let mut packet = FromServer::Enemies(seen).to_json();
+        packet["moves"].as_array_mut().unwrap().extend([json!([d.id, "unknown"]), json!([2, null])]);
+        let Some(FromServer::Enemies(seen)) = FromServer::parse(&packet) else { panic!("пакет") };
+        assert_eq!(seen.list[0].blow, Some(Blow::Slam));
+        match obstacle {
+            "wall" => d.t.block(-1, 0, 0, STONE),
+            "hole" => d.t.block(-1, -1, 0, AIR),
+            _ => {}
+        }
+        d.until(State::Recovery);
+        let damage = Blow::Slam.rules().damage;
+        let all = [(1, damage), (2, damage)];
+        assert_eq!(d.hurt, all[..if obstacle == "open" { 2 } else { 1 }], "{obstacle}");
+    }
+}
+
+/// Таран идёт по прямой и бьёт один раз даже при редких шагах; стена и обрыв его останавливают
+#[test]
+fn crag_rush_goes_straight() {
+    for scene in ["hit", "dodge", "wall", "drop"] {
+        let mut d = Duel::new(&format!("crag-rush-{scene}"), &[p(5.0, 0.0)]);
+        assert_eq!(d.me().blow, Some(Blow::Rush));
+        while d.me().age < 0.55 {
+            d.step(0.05);
+        }
+        match scene {
+            "dodge" => d.who[0].at.z += 3.0,
+            "wall" => d.t.block(3, 0, 0, STONE),
+            "drop" => d.t.block(3, -1, 0, AIR),
+            _ => {}
+        }
+        d.until(State::Attack);
+        for _ in 0..4 {
+            if d.me().state == State::Attack {
+                d.step(0.25);
+            }
+        }
+        let m = d.me();
+        assert_eq!(m.state, State::Recovery, "{scene}");
+        let hurt: &[_] = if scene == "hit" { &[(1, Blow::Rush.rules().damage)] } else { &[] };
+        assert_eq!(d.hurt, hurt, "{scene}");
+        let far = m.at().x - p(0.0, 0.0).at.x;
+        match scene {
+            "dodge" => assert!(far > 4.4 && (m.at().z - p(0.0, 0.0).at.z).abs() < 0.01, "{far}"),
+            "wall" | "drop" => assert!(far < 2.5, "{scene}: {far}"),
+            _ => {}
+        }
     }
 }

@@ -1,10 +1,12 @@
 //! Позы и модели мобов: каждая — список коробок с местом и цветом. Чисел и правил здесь столько же, сколько в прежней
-//! игре: позы сверяются с её выгрузкой (`golden/rigs.mjs`).
+//! игре: позы сверяются с её выгрузкой (`golden/rigs.mjs`, новые модели — `golden/foes.mjs`).
 
 pub mod bones;
 pub mod cow;
+pub mod crag;
 pub mod flock;
 pub mod foe;
+pub mod model;
 pub mod stock;
 #[cfg(test)]
 pub mod tests;
@@ -47,6 +49,12 @@ fn cube(at: DVec3, size: DVec3) -> DAffine3 {
 
 fn sat(x: f64) -> f64 {
     x.clamp(0.0, 1.0)
+}
+
+/// Плавный ход от 0 до 1
+fn smooth(x: f64) -> f64 {
+    let x = sat(x);
+    x * x * (3.0 - 2.0 * x)
 }
 
 /// Плавно подвести к нужному

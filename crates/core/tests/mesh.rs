@@ -17,7 +17,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 /// Последние миры прежней игры: с ними сверяем
-const OLD_GAME: Features = Features { version: 3, ..Features::NEW };
+const OLD_GAME: Features = Features { version: 3, land: 2, ..Features::NEW };
 
 /// Записывает всё подряд, как прежний сборщик: сплошное, с вырезом, вода
 #[derive(Default)]

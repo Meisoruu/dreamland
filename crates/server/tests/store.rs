@@ -278,13 +278,14 @@ fn damaged_files_come_back_from_copies() {
 fn hopeless_world_is_put_aside() {
     let root = folder("hopeless");
     let dir = root.join("world");
-    write_world(&dir, &[(1, 40, 1, STONE)]);
+    // Доски: у нового мира зерно случайное, и камень в этой точке мог оказаться сам
+    write_world(&dir, &[(1, 40, 1, PLANKS)]);
     fs::write(dir.join("level.json"), "мусор").unwrap();
     for n in 1..=3 {
         fs::write(dir.join(format!("level.json.bak{n}")), "{\"нет seed\": 1}").unwrap();
     }
     let mut w = open(&dir, MAX_MODS).unwrap();
-    assert!(!w.loaded && w.get(1, 40, 1) != STONE && w.dirty());
+    assert!(!w.loaded && w.get(1, 40, 1) != PLANKS && w.dirty());
     assert!(w.warnings[0].contains("Начат новый мир"), "{}", w.warnings[0]);
     let aside = root.join(names(&root).into_iter().find(|f| f.starts_with("world.broken-")).unwrap());
     assert!(count(&aside, "level.json.broken-") == 1 && count(&aside, "r.0.0.bin") == 1);
@@ -518,8 +519,12 @@ fn old_worlds_get_diamonds_in_untouched_places() {
 /// Новый мир открывается и версией 2.0.0: она знает только третьи пещеры
 #[test]
 fn new_world_is_safe_for_the_previous_version() {
-    let w = world("rich", &json!({ "seed": 20, "land": 2, "trees": 2, "caves": 3, "rich": true, "flora": true }));
+    let w = world(
+        "rich",
+        &json!({ "seed": 20, "land": 2, "terrain": { "v": 1 }, "trees": 2, "caves": 3, "rich": true, "flora": true }),
+    );
     assert_eq!(w.generator.features, Features::NEW);
     let level = w.level_json();
+    assert_eq!((&level["land"], &level["terrain"]), (&json!(2), &json!({ "v": 1 })));
     assert_eq!((&level["caves"], &level["rich"], &level["opened"]), (&json!(3), &json!(true), &Value::Null));
 }

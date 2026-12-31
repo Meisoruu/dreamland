@@ -7,10 +7,10 @@ use std::sync::LazyLock;
 use dreamland_core::math::Mulberry32;
 use dreamland_core::mobs::enemies::{Species, State};
 use glam::{DAffine3, DQuat, DVec3, EulerRot};
-use serde_json::Value;
 
 use super::foe::Moment;
-use super::{Joint, cube, ease_to, sat, solve};
+use super::model::{self, Bone, Brick, Part};
+use super::{Joint, cube, ease_to, sat, smooth, solve};
 
 /// Бедро и голень одной длины
 const LEG: f64 = 5.4;
@@ -61,51 +61,10 @@ pub static SNAPS: LazyLock<Vec<f64>> = LazyLock::new(|| {
     out
 });
 
-/// Коробка кости: плитка, середина, размер, светится ли
-#[derive(Clone, Copy, Debug)]
-struct Brick {
-    tile: u32,
-    mid: DVec3,
-    size: DVec3,
-    glow: bool,
-}
-
-struct Bone {
-    name: String,
-    parent: Option<usize>,
-    at: [f64; 3],
-    bricks: Vec<Brick>,
-    /// У меча вместо коробок своя модель; это коробка вокруг неё
-    around: Option<Brick>,
-}
-
-static MODEL: LazyLock<Vec<Bone>> = LazyLock::new(|| {
-    let raw: Vec<Value> = serde_json::from_str(include_str!("skeleton.json")).expect("skeleton.json");
-    let numbers = |v: &Value| -> Vec<f64> { v.as_array().into_iter().flatten().filter_map(Value::as_f64).collect() };
-    let brick = |v: &Value| {
-        let n = numbers(v);
-        Brick {
-            tile: n[0] as u32,
-            mid: DVec3::new(n[1], n[2], n[3]),
-            size: DVec3::new(n[4], n[5], n[6]),
-            glow: n.get(7) == Some(&1.0),
-        }
-    };
-    let name = |v: &Value| v.as_str().map(str::to_owned);
-    let names: Vec<_> = raw.iter().map(|b| name(&b[0])).collect();
-    raw.iter()
-        .map(|b| Bone {
-            name: name(&b[0]).unwrap_or_default(),
-            parent: name(&b[1]).and_then(|p| names.iter().position(|n| n.as_ref() == Some(&p))),
-            at: std::array::from_fn(|k| b[2][k].as_f64().unwrap_or(0.0)),
-            bricks: b[3].as_array().into_iter().flatten().map(brick).collect(),
-            around: Some(&b[4]).filter(|v| v.is_array()).map(brick),
-        })
-        .collect()
-});
+static MODEL: LazyLock<Vec<Bone>> = LazyLock::new(|| model::read(include_str!("skeleton.json")));
 
 fn bone(name: &str) -> usize {
-    MODEL.iter().position(|b| b.name == name).unwrap_or(0)
+    model::bone(&MODEL, name)
 }
 
 /// Номера суставов, которыми управляют движения
@@ -138,17 +97,6 @@ struct Shown {
     size: f64,
 }
 
-/// Коробка модели
-#[derive(Clone, Copy, Debug)]
-pub struct Part {
-    bone: usize,
-    shape: DAffine3,
-    pub tile: u32,
-    /// Светлота: у каждого скелета чуть своя
-    pub light: f64,
-    pub glow: bool,
-}
-
 #[derive(Clone, Debug)]
 pub struct Rig {
     joints: Vec<Joint>,
@@ -164,11 +112,6 @@ pub struct Rig {
     pub glow: f64,
     reach: f64,
     stride: f64,
-}
-
-fn smooth(x: f64) -> f64 {
-    let x = sat(x);
-    x * x * (3.0 - 2.0 * x)
 }
 
 /// Как лежит кость: углы коробок касаются пола, а не уходят в него
@@ -227,8 +170,6 @@ impl Rig {
 
     /// Поставить кости. Возвращает место коробок по порядку `parts` и место меча
     pub fn pose(&mut self, m: &Moment, c: &Species) -> (Vec<DAffine3>, Option<DAffine3>) {
-        let root =
-            DAffine3::from_scale_rotation_translation(DVec3::splat((1.0 - m.fade) / 16.0), DQuat::from_rotation_y(m.yaw), m.at);
         match m.state {
             State::Bones => {
                 self.lie = Some(m.yaw);
@@ -241,7 +182,7 @@ impl Rig {
                 self.live(m, c);
             }
         }
-        self.place(root)
+        self.place(m.root())
     }
 
     /// Издали поза не пересчитывается: только место

@@ -61,7 +61,17 @@ fn tidy(m: &mut Value) {
         }
         Some("gesture") if m["place"] == false => m["place"] = Value::Null,
         Some("egg") => (m["id"], m["t"]) = (Value::Null, Value::Null), // летит сразу и без номера
-        Some("enemies") => m["ms"] = Value::Null,                      // сколько считался шаг
+        Some("enemies") => {
+            m["ms"] = Value::Null; // сколько считался шаг
+            // Погибший, по просьбе автора, падает не так, как в прежней игре: его место не сверяется
+            for e in m["list"].as_array_mut().into_iter().flatten().filter(|e| e[8] == 0) {
+                (e[2], e[3], e[4]) = (Value::Null, Value::Null, Value::Null);
+            }
+            // Приёмов Камнеспина прежняя игра тогда не знала
+            if m["moves"].as_array().is_some_and(Vec::is_empty) {
+                m["moves"] = Value::Null;
+            }
+        }
         _ => {}
     }
 }
@@ -215,8 +225,8 @@ fn check(name: &str) {
     // «diamond» был выдуманным предметом
     let now = run
         .to_string()
-        .replace("\"v\":30,", "\"v\":32,")
-        .replace("у сервера 30", "у сервера 32")
+        .replace("\"v\":30,", "\"v\":33,")
+        .replace("у сервера 30", "у сервера 33")
         .replace("\"id\":\"diamond\"", "\"id\":\"нет такого\"");
     let run: Value = serde_json::from_str(&now).expect("разговор");
     assert!(replay(&run), "ответы разошлись");
@@ -234,7 +244,7 @@ fn survive() {
 
 #[test]
 fn night() {
-    check("night");
+    check("night-crag"); // в прежней записи Камнеспин ещё бил одной волной
 }
 
 #[test]

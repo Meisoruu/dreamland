@@ -31,8 +31,8 @@ use dreamland_core::sky::{Sky, campfire_flicker};
 use dreamland_core::survival::air::Breath;
 use dreamland_core::survival::burning::Burning;
 use dreamland_core::view::{smooth_fov, sprint_fov};
-use dreamland_core::world::Features;
 use dreamland_core::world::biomes::BIOMES;
+use dreamland_core::world::{Features, Rules};
 use glam::{DMat4, DQuat, DVec3, DVec4, EulerRot};
 
 use crate::binds::{Binds, Place, Press};
@@ -348,13 +348,14 @@ fn middle([x, y, z]: Cell) -> Point {
 impl Session {
     pub fn new(w: Welcome, link: Link, setup: Setup) -> Self {
         let features = Features { land: w.land, trees: w.trees, version: w.caves, flora: w.flora };
+        let rules = Rules { features, old: w.old_land.clone() };
         let mut player = Player::default();
         (player.pos, player.fly_allowed) = (w.at, w.fly);
         let mut remotes = Remotes::default();
         w.players.iter().for_each(|p| remotes.add(p));
         let mut random = Mulberry32::new(setup.seed);
         let mut s = Self {
-            world: World::new(w.seed as i32, features, setup.radius, true, setup.begin),
+            world: World::new(w.seed as i32, rules, setup.radius, true, setup.begin),
             player,
             camera: Camera::default(),
             input: Input::default(),

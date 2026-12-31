@@ -2,7 +2,8 @@
 //! того, кто забирает [`crate::session::Cue`].
 
 use dreamland_core::blocks::{
-    AIR, CACTUS, CAMPFIRE, CAMPFIRE_LIT, DIRT, GLASS, GRASS, GRAVEL, Id, LEAVES, PLANKS, SAND, WOOL, is_water, tables,
+    AIR, CACTUS, CAMPFIRE, CAMPFIRE_LIT, DIRT, GLASS, GRASS, GRAVEL, Id, LEAVES, PLANKS, SAND, SNOW, SNOWY_GRASS, WOOL, is_water,
+    tables,
 };
 use dreamland_core::mobs::enemies::Kind;
 
@@ -66,7 +67,7 @@ pub fn material(id: Id) -> Option<&'static str> {
 const MATERIALS: [&str; 10] = ["cactus", "dirt", "glass", "grass", "gravel", "leaves", "sand", "stone", "wood", "wool"];
 
 /// Все записанные звуки
-pub const BANK: [&str; 112] = [
+pub const BANK: [&str; 113] = [
     "airPop",
     "barrel",
     "bird",
@@ -167,6 +168,7 @@ pub const BANK: [&str; 112] = [
     "step:gravel",
     "step:leaves",
     "step:sand",
+    "step:snow",
     "step:stone",
     "step:wood",
     "step:wool",
@@ -205,7 +207,12 @@ macro_rules! by_material {
         }
     )* };
 }
-by_material!(hit: "hit", step: "step", place: "place", shatter: "break");
+by_material!(hit: "hit", tread: "step", place: "place", shatter: "break");
+
+/// Шаг: у снега свой хруст, остальные звуки у него как у шерсти
+pub fn step(id: Id) -> Option<&'static str> {
+    if matches!(id, SNOW | SNOWY_GRASS) { Some("step:snow") } else { tread(id) }
+}
 
 /// Сломали блок
 pub fn broken(id: Id) -> Option<&'static str> {
@@ -272,6 +279,7 @@ mod tests {
     #[test]
     fn names_and_steps() {
         assert_eq!((hit(STONE), step(GRASS), place(LOG)), (Some("hit:stone"), Some("step:grass"), Some("place:wood")));
+        assert_eq!((step(SNOW), step(SNOWY_GRASS), step(WOOL)), (Some("step:snow"), Some("step:snow"), Some("step:wool")));
         assert_eq!((broken(WATER), hit(WATER), hit(AIR)), (Some("splash"), None, None));
         let mut s = Steps::default();
         let n = (0..100).filter(|_| s.walk(0.17, true)).count();

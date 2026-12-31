@@ -5,6 +5,8 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 const { RECIPES } = await import(pathToFileURL(path.resolve(process.argv[2], 'game/js/sound-palette.js')).href);
 const n = (v) => (Number.isInteger(v) ? `${v}.0` : `${v}`);
+// Своё, чего не было в прежней игре: crates/audio/data/snow.wav, сразу за effects.wav
+RECIPES['step:snow'] = [188.26, 188.7, 189.14, 189.58, 190.02, 190.46].map((at) => [at, 0.42]);
 const rows = Object.keys(RECIPES).sort((a, b) => (a < b ? -1 : 1)).map((k) => `    ("${k}", &[${RECIPES[k].map(([a, b]) => `(${n(a)}, ${n(b)})`).join(', ')}]),`);
 fs.writeFileSync('crates/audio/src/palette.rs', `//! Банк звуков: начало и длина каждого дубля, с. Написано командой \`node golden/gen-sounds.mjs reference\`.
 

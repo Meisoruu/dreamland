@@ -1,6 +1,8 @@
 //! Сообщения сервера. Игра проверяет и их: числа в границах, строки обрезаны, лишнее отброшено.
 //! [`FromServer::parse`] возвращает только годное, [`FromServer::to_json`] пишет так, как понимают прежние версии.
 
+use std::sync::Arc;
+
 use serde_json::{Map, Value, json};
 
 use super::Cell;
@@ -11,7 +13,7 @@ use crate::items::gear::{Worn, clean_worn};
 use crate::items::inventory::{Inventory, clean_stack, named_stack};
 use crate::items::{Item, Stack};
 use crate::math::{Point, clamp, hypot2};
-use crate::mobs::enemies::{self, Difficulty, Kind, rules, skeletons};
+use crate::mobs::enemies::{self, Blow, Difficulty, Kind, rules, skeletons};
 use crate::mobs::sheep::clips::Clip;
 use crate::mobs::sheep::faces::Face;
 use crate::mobs::sheep::{Pack, State};
@@ -19,6 +21,7 @@ use crate::physics::climb::is_pose;
 use crate::sky::clouds::Sky;
 use crate::survival::fuel::Burn;
 use crate::survival::{Cause, Needs, SURVIVAL};
+use crate::world::terrain::blend::CELL;
 use crate::{js, skin};
 
 /// 10 сердец половинками
@@ -54,6 +57,8 @@ pub struct Welcome {
     pub local: bool,
     pub seed: i64,
     pub land: u8,
+    /// Клетки прежней земли, если мир начат до новой
+    pub old_land: Option<Arc<[(i32, i32)]>>,
     pub trees: bool,
     pub caves: u8,
     pub flora: bool,
@@ -106,6 +111,8 @@ pub struct Enemy {
     pub id: i64,
     pub kind: Kind,
     pub armed: bool,
+    /// Каким приёмом бьёт Камнеспин
+    pub blow: Option<Blow>,
     pub at: Point,
     pub yaw: f64,
     pub state: enemies::State,
@@ -340,7 +347,7 @@ fn walls(v: &Value, max: usize) -> Option<Vec<[i32; 3]>> {
     list.as_chunks::<3>().0.iter().map(one).collect()
 }
 
-fn enemy(e: &Value, armed: &[i64]) -> Option<Enemy> {
+fn enemy(e: &Value, armed: &[i64], blows: &[(i64, Blow)]) -> Option<Enemy> {
     let a = e.as_array().filter(|a| a.len() == 14)?;
     let kind = Kind::find(a[1].as_str()?)?;
     let state = a[6].as_str().filter(|s| s.encode_utf16().count() <= 16)?;
@@ -353,6 +360,7 @@ fn enemy(e: &Value, armed: &[i64]) -> Option<Enemy> {
         id,
         kind,
         armed: kind == Kind::Skeleton && armed.contains(&id),
+        blow: blows.iter().find(|b| kind == Kind::Crag && b.0 == id).map(|b| b.1),
         at: point(&a[2], &a[3], &a[4])?,
         yaw: a[5].as_f64()?,
         // Незнакомое состояние — из версии новее: существо просто стоит или идёт
@@ -389,6 +397,13 @@ fn sheep(e: &Value) -> Option<Pack> {
     Some(out)
 }
 
+/// Клетки парами чисел подряд
+fn cells(v: &Value) -> Option<Arc<[(i32, i32)]>> {
+    let far = WORLD_LIMIT / CELL + 8;
+    let list: Vec<i32> = first(v, 1 << 18)?.map(|n| small(n, -far, far)).collect::<Option<_>>()?;
+    Some(list.as_chunks().0.iter().map(|&[x, z]| (x, z)).collect())
+}
+
 fn welcome(m: &Value) -> Option<Welcome> {
     let hex = |s: &&str| s.len() == 32 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
     let (thirst, poison) = needs(&m["needs"]).unwrap_or((SURVIVAL.thirst.max, 0.0));
@@ -401,7 +416,8 @@ fn welcome(m: &Value) -> Option<Welcome> {
         nick: nick(&m["nick"]),
         host: flag(&m["host"]),
         local: flag(&m["local"]),
-        land: if m["land"] == 2 { 2 } else { 1 },
+        land: small(&m["land"], 1, 3).unwrap_or(1) as u8,
+        old_land: cells(&m["oldLand"]),
         trees: flag(&m["trees"]),
         caves: small(&m["caves"], 2, 4).unwrap_or(1) as u8,
         flora: flag(&m["flora"]),
@@ -447,8 +463,13 @@ fn chest(m: &Value) -> Option<FromServer> {
 
 fn enemies_of(m: &Value) -> Option<Enemies> {
     let armed: Vec<i64> = first(&m["armed"], skeletons::LIMIT).map_or(Vec::new(), |l| l.filter_map(int).collect());
+    let blow = |b: &Value| {
+        let [id, name] = b.as_array()?.as_slice() else { return None };
+        Some((int(id)?, Blow::find(name.as_str()?)?))
+    };
+    let blows: Vec<_> = first(&m["moves"], rules::LIMIT).map_or(Vec::new(), |l| l.filter_map(blow).collect());
     Some(Enemies {
-        list: first(&m["list"], rules::LIMIT + skeletons::LIMIT)?.filter_map(|e| enemy(e, &armed)).collect(),
+        list: first(&m["list"], rules::LIMIT + skeletons::LIMIT)?.filter_map(|e| enemy(e, &armed, &blows)).collect(),
         t: m["t"].as_f64(),
         ms: m["ms"].as_f64()?,
         count: int(&m["count"])?,
@@ -754,6 +775,7 @@ fn write_player(p: &Player) -> Value {
 fn write_welcome(w: &Welcome) -> Value {
     json!({
         "v": PROTOCOL, "id": w.id, "nick": w.nick, "host": w.host, "local": w.local, "seed": w.seed, "land": w.land,
+        "oldLand": w.old_land.as_ref().map(|list| list.iter().flat_map(|c| [c.0, c.1]).collect::<Vec<_>>()),
         "trees": w.trees, "caves": w.caves, "flora": w.flora, "difficulty": w.difficulty.key(),
         "mode": mode(w.creative), "time": js::num(w.time), "day": w.day, "dayLength": js::num(w.day_length),
         "pos": { "x": js::num(w.at.x), "y": js::num(w.at.y), "z": js::num(w.at.z) },
@@ -785,8 +807,9 @@ fn write_enemies(e: &Enemies) -> Value {
         ])
     };
     let armed: Vec<i64> = e.list.iter().filter(|m| m.armed).map(|m| m.id).collect();
+    let blows: Vec<_> = e.list.iter().filter_map(|m| Some(json!([m.id, m.blow?.key()]))).collect();
     json!({
-        "list": e.list.iter().map(one).collect::<Vec<_>>(), "armed": armed, "t": e.t.map_or(Value::Null, n),
+        "list": e.list.iter().map(one).collect::<Vec<_>>(), "armed": armed, "moves": blows, "t": e.t.map_or(Value::Null, n),
         "ms": n(e.ms), "count": e.count, "aggressive": e.aggressive, "difficulty": e.difficulty.key(),
     })
 }

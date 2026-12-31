@@ -31,6 +31,14 @@ fn messages_match() {
         if text.contains("\"caves\":4,") && was["caves"] == 1 {
             was["caves"] = json!(4);
         }
+        // Третью землю — тоже
+        if text.contains("\"land\":3,") && was["land"] == 1 {
+            was["land"] = json!(3);
+        }
+        // Приёмов Камнеспина — тоже: в её сообщениях их нет
+        if was["type"] == "enemies" {
+            was["moves"] = json!([]);
+        }
         if !alike(&mine, &was) {
             wrong.push(format!("{text}\n  сейчас {mine}\n  было   {}", row[1]));
         }

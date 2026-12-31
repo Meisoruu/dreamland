@@ -3,6 +3,8 @@
 use std::f64::consts::PI;
 
 static EFFECTS: &[u8] = include_bytes!("../data/effects.wav");
+/// Шаги по снегу: `tools/make-snow-steps.mjs`. В банке идут сразу за остальными
+static SNOW: &[u8] = include_bytes!("../data/snow.wav");
 static START: &[u8] = include_bytes!("../data/start.mp3");
 
 /// Все эффекты подряд, один канал
@@ -14,7 +16,7 @@ pub struct Bank {
 impl Bank {
     /// Банк в частоте карты. Около 0,1 с работы — не на главном потоке
     pub fn load(rate: u32) -> Self {
-        let (from, pcm) = wav(EFFECTS);
+        let (from, pcm) = all();
         if from == rate {
             return Self { rate, data: pcm };
         }
@@ -22,6 +24,13 @@ impl Bank {
         let data = resample(&pcm, from, rate).into_iter().map(|v| v.round().clamp(-32768.0, 32767.0) as i16).collect();
         Self { rate, data }
     }
+}
+
+/// Все записи подряд; частота у них одна
+fn all() -> (u32, Vec<i16>) {
+    let (rate, mut pcm) = wav(EFFECTS);
+    pcm.extend(wav(SNOW).1);
+    (rate, pcm)
 }
 
 /// Моно, 16 бит
@@ -162,9 +171,9 @@ mod tests {
 
     #[test]
     fn every_take_fits_the_bank() {
-        let (rate, pcm) = wav(EFFECTS);
+        let (rate, pcm) = all();
         assert_eq!(rate, 24000);
-        assert_eq!(PALETTE.len(), 112);
+        assert_eq!(PALETTE.len(), 113);
         assert!(PALETTE.is_sorted_by_key(|r| r.0));
         for (name, takes) in PALETTE {
             for &(start, long) in *takes {

@@ -21,7 +21,8 @@ use dreamland_core::protocol::{clean_nick, parse_json};
 use dreamland_core::sky::clouds::Sky;
 use dreamland_core::world::caves::{diamond_top, late_diamonds};
 use dreamland_core::world::generator::{Chunk, Features, Generator, Spawn};
-use dreamland_core::world::{Blocks as Cells, block_index};
+use dreamland_core::world::terrain::blend::settle;
+use dreamland_core::world::{Blocks as Cells, Rules, block_index};
 use indexmap::{IndexMap, IndexSet};
 use serde_json::{Map, Value, json};
 
@@ -38,6 +39,9 @@ pub const MAX_MODS: usize = 2_000_000;
 const MAX_PLAYERS: usize = 1000;
 /// Поле level.json: чанки прежнего мира, где алмазов не будет
 const OPENED: &str = "opened";
+/// Поле level.json: новая земля. В «land» у таких миров по-прежнему 1 или 2: версии до 2.3.0 третью не знают,
+/// а незнакомые поля оставляют как есть
+const TERRAIN: &str = "terrain";
 /// Насколько выше алмазов и в стороны от раскопанного мог видеть игрок
 const SEEN_UP: i32 = 4;
 const SEEN_AROUND: i32 = 6;
@@ -300,6 +304,60 @@ fn legacy_cell(key: &str) -> Option<[i32; 3]> {
     inside.then_some(cell)
 }
 
+fn pair(c: &Value) -> Option<(i32, i32)> {
+    Some((js::int32(&c[0])?, js::int32(&c[1])?))
+}
+
+/// Все места, о которых помнит мир: животные, могилы, сундуки, грядки. Ищем по виду записи, а не по названиям полей,
+/// чтобы не пропустить ни одного: `"x,y,z"`, `{ x, z }`, `[x, y, z]` или `[номер, x, y, z, …]`
+fn places(v: &Value, out: &mut FastSet<(i32, i32)>) {
+    let mut add = |x: f64, z: f64| {
+        if x.abs().max(z.abs()) <= f64::from(WORLD_LIMIT) {
+            out.insert(chunk_of(x.floor() as i32, z.floor() as i32));
+        }
+    };
+    let mut cell = |s: &str| {
+        let mut n = s.split(',').map(|n| n.parse::<i32>().ok());
+        if let (Some(Some(x)), Some(Some(_)), Some(Some(z))) = (n.next(), n.next(), n.next()) {
+            add(x.into(), z.into());
+        }
+    };
+    match v {
+        Value::String(s) => cell(s),
+        Value::Object(m) => {
+            m.keys().for_each(|k| cell(k));
+            if let (Some(x), Some(z)) = (v["x"].as_f64(), v["z"].as_f64()) {
+                add(x, z);
+            }
+            m.values().for_each(|v| places(v, out));
+        }
+        Value::Array(list) => {
+            let n: Vec<_> = list.iter().take(4).map(Value::as_f64).collect();
+            match n[..] {
+                [Some(x), Some(_), Some(z)] | [Some(_), Some(x), Some(_), Some(z)] => add(x, z),
+                _ => {}
+            }
+            list.iter().for_each(|v| places(v, out));
+        }
+        _ => {}
+    }
+}
+
+/// Файлы папки без вложенных папок. Недописанной копии под этим именем не бывает
+fn copy_folder(from: &Path, to: &Path) -> io::Result<()> {
+    let mut part = to.as_os_str().to_owned();
+    part.push(".part");
+    let part = PathBuf::from(part);
+    fs::create_dir_all(&part)?;
+    for f in fs::read_dir(from)? {
+        let f = f?;
+        if f.file_type()?.is_file() {
+            fs::copy(f.path(), part.join(f.file_name()))?;
+        }
+    }
+    fs::rename(part, to)
+}
+
 impl WorldStore {
     pub fn open(dir: &Path, legacy: Option<PathBuf>) -> Result<Self, LoadError> {
         Self::open_with(dir, legacy, Options::default(), MAX_MODS)
@@ -540,7 +598,13 @@ impl WorldStore {
         let get = |key: &str| level.get(key).unwrap_or(&empty);
         let seed = js::integer(get("seed")).map_or_else(random_seed, |s| s as i64 as i32);
         // Старые миры остаются какими были: чего в файле нет, того тогда ещё не было
-        let land = if !self.loaded || get("land") == 2 { 2 } else { 1 };
+        let terrain = get(TERRAIN);
+        let old = terrain["old"].as_array().map(|list| list.iter().filter_map(pair).collect::<Vec<_>>());
+        let land = match get("land") {
+            _ if !self.loaded || (terrain.is_object() && old.is_none()) => 3,
+            v if v == 2 => 2,
+            _ => 1,
+        };
         let features = Features {
             land,
             trees: !self.loaded || get("trees") == 2,
@@ -551,9 +615,9 @@ impl WorldStore {
                 Some(v @ 2..=4) => v as _,
                 _ => 1,
             },
-            flora: land == 2 || get("flora") == &Value::Bool(true),
+            flora: land >= 2 || get("flora") == &Value::Bool(true),
         };
-        self.generator = Generator::new(seed, features);
+        self.generator = Generator::new(seed, Rules { features, old: old.map(Into::into) });
         self.spawn = self.generator.spawn_point();
         let known = level.get(OPENED).cloned();
         if self.loaded {
@@ -580,6 +644,9 @@ impl WorldStore {
             }
         }
         self.level = level;
+        if land == 3 {
+            self.level.entry(TERRAIN).or_insert_with(|| json!({ "v": 1 }));
+        }
         if features.version < 4 {
             self.add_diamonds(known.as_ref());
         }
@@ -588,10 +655,7 @@ impl WorldStore {
     /// Алмазы прежнего мира. Где бывали под землёй, решаем один раз, при первом открытии: потом игрок копает дальше,
     /// и руда не должна исчезать у него на глазах
     fn add_diamonds(&mut self, known: Option<&Value>) {
-        let saved = known.and_then(Value::as_array).map(|list| {
-            let two = |c: &Value| Some((js::int32(&c[0])?, js::int32(&c[1])?));
-            list.iter().filter_map(two).collect()
-        });
+        let saved = known.and_then(Value::as_array).map(|list| list.iter().filter_map(pair).collect());
         self.late = Some(saved.unwrap_or_else(|| {
             let opened = self.opened();
             let mut list: Vec<_> = opened.iter().copied().collect();
@@ -601,6 +665,39 @@ impl WorldStore {
             self.level_dirty = true;
             opened
         }));
+    }
+
+    /// Мир начат до новой земли: там, где уже жили, оставить прежнюю, дальше — новую. Решается один раз, при первом
+    /// открытии, и сразу пишется на диск. Перед этим мир целиком копируется в `backup`; не вышло — всё остаётся как было
+    pub fn renew(&mut self, backup: &Path) -> io::Result<bool> {
+        let rules = self.generator.rules();
+        if !self.loaded || rules.features.land == 3 || rules.old.is_some() {
+            return Ok(false);
+        }
+        if self.dirty()
+            && let SaveNews::Failed(why, _) = self.save_now()
+        {
+            return Err(io::Error::other(why));
+        }
+        copy_folder(&self.dir, backup)?;
+        let mut lived: FastSet<(i32, i32)> = self.mods.keys().copied().collect();
+        for p in self.players.values() {
+            lived.insert(chunk_of(p.at.x.floor() as i32, p.at.z.floor() as i32));
+            lived.extend(p.bed.map(|[x, _, z]| chunk_of(x, z)));
+        }
+        self.late.iter().for_each(|opened| lived.extend(opened));
+        self.level.iter().filter(|(key, _)| *key != OPENED).for_each(|(_, v)| places(v, &mut lived));
+        let cells = settle(&self.generator, lived);
+        log::info!("Прежняя земля осталась в {} клетках вокруг обжитых мест, дальше — новая", cells.len());
+        self.level.insert(TERRAIN.into(), json!({ "v": 1, "old": cells }));
+        self.level_dirty = true;
+        if let SaveNews::Failed(why, _) = self.save_now() {
+            self.level.remove(TERRAIN);
+            return Err(io::Error::other(why));
+        }
+        self.generator = Generator::new(self.seed(), Rules { features: rules.features, old: Some(cells.into()) });
+        self.cache.take();
+        Ok(true)
     }
 
     /// Мир без добавленных алмазов — для сверки с прежней игрой
@@ -691,6 +788,11 @@ impl WorldStore {
         }
         out.extend(mods.into_iter().flatten().map(|(&i, &id)| (i, id)));
         out
+    }
+
+    /// Меняли ли в чанке хоть один блок
+    pub fn has_mods(&self, cx: i32, cz: i32) -> bool {
+        self.mods.contains_key(&(cx, cz))
     }
 
     pub fn mod_count(&self) -> usize {
@@ -804,13 +906,13 @@ impl WorldStore {
     /// level.json. Поля, которых эта версия не знает, остаются как были
     pub fn level_json(&self) -> Value {
         let mut out = self.level.clone();
-        let f = &self.generator.features;
+        let f = self.generator.rules().features;
         let mut put = |key: &str, v: Value| {
             out.insert(key.into(), v);
         };
         put("format", json!(FORMAT));
         put("seed", self.level.get("seed").cloned().unwrap_or(json!(self.seed())));
-        put("land", json!(f.land));
+        put("land", json!(f.land.min(2)));
         put("trees", json!(if f.trees { 2 } else { 1 }));
         put("caves", json!(f.version.min(3)));
         if f.version > 3 {

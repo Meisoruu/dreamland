@@ -191,7 +191,8 @@ impl Game {
         let resume = self.keys.entry(nick.to_lowercase()).or_insert_with(random_key).clone();
         let (thirst, poison, thirsty) = self.first_needs(id);
         let (w, s) = (&self.land.world, self.who(id));
-        let f = &w.generator.features;
+        let rules = w.generator.rules();
+        let f = rules.features;
         let m = Welcome {
             id: i64::from(id),
             nick,
@@ -199,6 +200,7 @@ impl Game {
             local: s.local,
             seed: i64::from(w.seed()),
             land: f.land,
+            old_land: rules.old,
             trees: f.trees,
             caves: f.version,
             flora: f.flora,

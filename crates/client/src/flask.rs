@@ -14,27 +14,51 @@ use crate::season::{BITE, FIRST_BITE, MEAL};
 
 /// Бутылка в руке крупнее своей модели
 const SIZE: f64 = 1.15;
-/// Высота модели до венчика
-const TALL: f64 = 0.294;
+/// Высота модели до края горлышка
+const TALL: f64 = 0.262;
 /// Поднести ко рту, опустить, закрыть
-const LIFT: f64 = 0.24;
-const LOWER: f64 = 0.22;
-const CLOSE: f64 = 0.3;
+const LIFT: f64 = 0.3;
+const LOWER: f64 = 0.3;
+const CLOSE: f64 = 0.36;
 /// Следующая бутылка или кусок поднимаются из-под экрана
-const RAISE: f64 = 0.26;
+const RAISE: f64 = 0.34;
 const DROP: f64 = 0.12;
 /// На столько укусов хватает куска
 pub const BITES: usize = 4;
 /// Набрать воду: сколько всего; пробка снята, погружение, пробка на месте
-pub const FILL: f64 = 1.25;
+pub const FILL: f64 = 1.45;
 const UNCORK: f64 = 0.3;
-const DIPPED: f64 = 0.42;
-const RECORK: f64 = 0.95;
+const DIPPED: f64 = 0.46;
+/// Вынимает из воды
+const OUT: f64 = 0.9;
+const RECORK: f64 = 1.08;
 /// Полная бутылка: доля полости, занятая водой
 const FULL: f64 = 0.86;
+/// Глотки вместе со звуком (`items/using.rs`): первый, через сколько следующий, сколько длится; сколько их
+const GULPS: [f64; 3] = [0.2, 0.4, 0.19];
+const SIPS: f64 = 3.0;
+/// Обычное место ладони: по нему считается, как быстро движется бутылка
+const PALM: DVec3 = DVec3::new(0.36, -0.3, -1.0);
+
+/// Разгон, лёгкий перелёт и возврат: 0…1
+fn settle(from: f64, to: f64, v: f64) -> f64 {
+    let x = ((v - from) / (to - from)).clamp(0.0, 1.0) - 1.0;
+    1.0 + 2.15 * x * x * x + 1.15 * x * x
+}
+
+/// Дуга: 0 на концах, 1 посередине
+fn arc(v: f64) -> f64 {
+    (v.clamp(0.0, 1.0) * PI).sin()
+}
+
+/// Который глоток идёт и какая его часть прошла
+fn gulp(t: f64) -> (f64, f64) {
+    let n = ((t - GULPS[0]) / GULPS[1]).floor().clamp(0.0, SIPS - 1.0);
+    (n, ((t - GULPS[0] - n * GULPS[1]) / GULPS[2]).clamp(0.0, 1.0))
+}
 
 /// Полость бутылки: высота и радиус, как у модели (tools/make-diamond-tools.py), чуть меньше стекла
-const INSIDE: [[f64; 2]; 5] = [[0.012, 0.058], [0.17, 0.058], [0.203, 0.041], [0.226, 0.0195], [0.27, 0.0175]];
+const INSIDE: [[f64; 2]; 4] = [[0.011, 0.053], [0.174, 0.053], [0.207, 0.0215], [0.236, 0.0195]];
 const SIDES: usize = 8;
 
 /// Пустая бутылка или с водой
@@ -59,12 +83,14 @@ pub fn is_dish(item: Item) -> bool {
 pub struct Slosh {
     pub up: DVec3,
     speed: DVec3,
+    /// Разгон самой бутылки в руке
+    shove: DVec3,
     was: Option<([f64; 2], DVec3)>,
 }
 
 impl Default for Slosh {
     fn default() -> Self {
-        Self { up: DVec3::Y, speed: DVec3::ZERO, was: None }
+        Self { up: DVec3::Y, speed: DVec3::ZERO, shove: DVec3::ZERO, was: None }
     }
 }
 
@@ -75,6 +101,7 @@ impl Slosh {
     /// Поворот камеры и разгон: как сильно вода отстаёт
     const TURN: [f64; 2] = [22.0, 6.0];
     const PUSH: f64 = 0.035;
+    const SHOVE: f64 = 0.02;
 
     /// `velocity` — скорость игрока в мире
     pub fn update(&mut self, dt: f64, yaw: f64, pitch: f64, velocity: DVec3) {
@@ -85,7 +112,7 @@ impl Slosh {
         self.was = Some(([yaw, pitch], velocity));
         let to_camera = DQuat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0).inverse();
         let push = ((velocity - was) / dt).clamp_length_max(24.0) * Self::PUSH;
-        let level = (to_camera * (DVec3::Y + push)).normalize();
+        let level = (to_camera * (DVec3::Y + push) + self.shove * Self::SHOVE).normalize();
         let turn = (yaw - was_yaw + PI).rem_euclid(2.0 * PI) - PI;
         let [side, nod] = [turn, pitch - was_pitch].map(|v| v.clamp(-0.5, 0.5));
         self.speed += DVec3::new(side * Self::TURN[0], 0.0, nod * Self::TURN[1]);
@@ -201,6 +228,26 @@ pub fn water(level: f64, up: DVec3) -> Vec<Face> {
     out
 }
 
+/// Радиус полости на этой высоте
+fn wide(y: f64) -> f64 {
+    let w = INSIDE.windows(2).find(|w| y <= w[1][0]).unwrap_or(&INSIDE[INSIDE.len() - 2..]);
+    let k = ((y - w[0][0]) / (w[1][0] - w[0][0])).clamp(0.0, 1.0);
+    w[0][1] + (w[1][1] - w[0][1]) * k
+}
+
+/// Пузырьки воздуха: место в пространстве бутылки и размер. Бегут вверх под самым стеклом, с той стороны, откуда
+/// смотрят (`eye`): вода непрозрачная, внутри их не видно
+pub fn bubbles(t: f64, up: DVec3, eye: DVec3) -> impl Iterator<Item = (DVec3, f64)> {
+    let front = eye.z.atan2(eye.x);
+    (0..6).map(move |k| {
+        let k = f64::from(k);
+        let life = (t * 2.2 + k * 0.29).fract();
+        let y = if up.y < 0.0 { 0.215 - 0.2 * life } else { 0.02 + 0.17 * life };
+        let turn = front + (k * 2.4).sin() * 0.75 + (t * 9.0 + k).sin() * 0.08;
+        (DVec3::new(turn.cos(), 0.0, turn.sin()) * wide(y) + DVec3::Y * y, 0.008 + 0.006 * (k * 1.3).sin().abs())
+    })
+}
+
 // --- Движения ---
 
 /// Что рисовать вместо предмета в руке
@@ -214,6 +261,10 @@ pub struct Bottle {
     pub dirty: bool,
     /// Верх воды там же, куда переводит `at`
     pub up: DVec3,
+    /// Часы пузырьков, пока они есть
+    pub fizz: Option<f64>,
+    /// Капли, стекающие со дна: место и размер
+    pub drips: [Option<(DVec3, f64)>; 6],
 }
 
 /// Кулак и направление к плечу
@@ -260,6 +311,9 @@ pub struct Table {
     dirty: bool,
     /// Выпита, а пустую ещё не убрал
     spent: bool,
+    /// Где была бутылка и как быстро двигалась: от этого она кренится, а вода плещется
+    was: Option<DVec3>,
+    drag: DVec3,
 }
 
 impl Table {
@@ -308,7 +362,10 @@ impl Table {
             (self.swap, self.spent, self.open, self.lift, self.chew) = (false, false, 0.0, 0.0, 0.0);
         }
         match held {
-            Some((item, _)) if is_flask(item) => self.pour(dt, item, drink),
+            Some((item, _)) if is_flask(item) => {
+                self.pour(dt, item, drink);
+                self.swing(dt);
+            }
             _ => {
                 let over = self.meal.is_some() && meal.is_none_or(|t| Some(t) < self.meal);
                 self.swap |= over && self.bites() > 0;
@@ -323,6 +380,17 @@ impl Table {
         }
     }
 
+    /// Бутылка отстаёт от руки, вода — от бутылки
+    fn swing(&mut self, dt: f64) {
+        let at = self.pose(PALM).bottle.map_or(PALM, |b| b.at.translation);
+        let was = self.was.replace(at).unwrap_or(at);
+        if dt > 0.0 {
+            let drag = self.drag.lerp(((at - was) / dt).clamp_length_max(3.0), 1.0 - (-dt * 16.0).exp());
+            self.slosh.shove = ((drag - self.drag) / dt).clamp_length_max(20.0);
+            self.drag = drag;
+        }
+    }
+
     fn pour(&mut self, dt: f64, item: Item, drink: Option<f64>) {
         let step = |v: &mut f64, up: bool, rise: f64, fall: f64| {
             *v = (*v + if up { dt / rise } else { -dt / fall }).clamp(0.0, 1.0);
@@ -331,7 +399,7 @@ impl Table {
         if let Some(t) = self.fill {
             let t = t + dt;
             self.open = if t < RECORK { t / UNCORK } else { 1.0 - (t - RECORK) / (FILL - RECORK) }.clamp(0.0, 1.0);
-            (self.level, self.lift) = (smooth(0.48, 0.86, t), 0.0);
+            (self.level, self.lift) = (smooth(0.48, 0.9, t), 0.0);
             self.fill = (t < FILL).then_some(t);
             // Набрал одну из стопки: полная ушла в сумку, в руке следующая пустая
             (self.spent, self.swap) = (false, self.fill.is_none() && full.is_none());
@@ -352,7 +420,9 @@ impl Table {
             self.dirty = full.unwrap_or(self.dirty);
             self.open = (t / open).min(1.0);
             step(&mut self.lift, t >= open, LIFT, LOWER);
-            self.level = 1.0 - ((t - open - 0.16) / (hold - 0.16)).clamp(0.0, 1.0);
+            // Убывает глотками
+            let (n, part) = gulp(t - open);
+            self.level = 1.0 - (n + smooth(0.0, 1.0, part)) / SIPS;
             return;
         }
         step(&mut self.lift, false, 1.0, LOWER);
@@ -372,63 +442,88 @@ impl Table {
 
     /// Где что рисовать. `grip` — обычное место ладони
     pub fn pose(&self, grip: DVec3) -> Pose {
-        let sunk = 0.85 * smooth(0.0, 1.0, self.low);
+        // Поднимается с лёгким перелётом, вниз уходит ровно
+        let sunk = 0.85 * if self.swap { smooth(0.0, 1.0, self.low) } else { 1.0 - settle(0.0, 1.0, 1.0 - self.low) };
         let grip = grip - DVec3::Y * sunk;
         if self.held.is_some_and(|h| !is_flask(h.0)) {
             return self.eat(grip, sunk);
         }
         let turned = |x: f64, z: f64| DQuat::from_rotation_z(z) * DQuat::from_rotation_x(x);
+        let (o, lift) = (self.open, smooth(0.0, 1.0, self.lift));
         // У груди: стоит в кулаке; пока открывают — ближе к середине, навстречу левой руке
-        let near = smooth(0.0, 0.4, self.open) * (1.0 - smooth(0.0, 1.0, self.lift));
-        let pop = smooth(0.42, 0.5, self.open) * (1.0 - smooth(0.5, 0.85, self.open));
-        let mut base = grip + DVec3::new(-0.02 - grip.x * 0.52 * near, -0.075 + 0.04 * near - 0.03 * pop, -0.06 + 0.12 * near);
-        let mut turn = turned(0.1 + 0.12 * near, 0.06 + 0.12 * near);
+        let near = smooth(0.0, 0.42, o) * (1.0 - lift);
+        // Пробка поддалась: бутылку отдаёт вниз, и она успокаивается
+        let kick = smooth(0.44, 0.54, o) * (1.0 - smooth(0.54, 0.95, o));
+        let mut base = grip + DVec3::new(-0.02 - grip.x * 0.5 * near, -0.075 + 0.035 * near - 0.035 * kick, -0.06 + 0.1 * near);
+        let mut turn = turned(0.1 + 0.1 * near + 0.06 * kick, 0.05 + 0.13 * near - 0.09 * kick);
         let mut shoulder = DVec3::new(0.8, -0.78, 0.5);
-        let mut grab = 0.095;
-        // У рта: горлышко к глазам, дно поднимается, пока вода кончается
-        let lift = smooth(0.0, 1.0, self.lift);
+        let mut grab = 0.09;
+        let mut fizz = None;
+        // У рта: горлышко у нижнего края экрана, дно поднимается с каждым глотком
         if lift > 0.0 {
-            let t = self.drink.unwrap_or(9.0) - SURVIVAL.drink.open_time;
-            let gulp = (((t - 0.2) / 0.2 * PI).sin().max(0.0)) * f64::from(u8::from(self.drink.is_some() && t > 0.2));
-            let angle = 1.28 + 0.62 * smooth(0.0, 1.0, 1.0 - self.level) + 0.05 * gulp;
-            let up = turned(angle, 0.05);
-            let mouth = DVec3::new(0.012, -0.165 - 0.008 * gulp - sunk, -0.27);
-            base = base.lerp(mouth - up * DVec3::Y * (TALL * SIZE), lift);
+            let t = self.drink.map(|t| t - SURVIVAL.drink.open_time);
+            let (n, part) = t.map_or((SIPS, 0.0), gulp);
+            let swallow = if (0.0..SIPS).contains(&n) { arc(part) } else { 0.0 };
+            let tip = (n + smooth(0.0, 1.0, part)) / SIPS;
+            let up = DQuat::from_rotation_z(-0.3 - 0.06 * tip) * DQuat::from_rotation_x(1.5 + 0.72 * tip + 0.05 * swallow);
+            let mouth = DVec3::new(-0.02, -0.262 + 0.012 * swallow - sunk, -0.52);
+            let over = DVec3::new(0.05, 0.07, 0.0) * arc(self.lift); // к губам — по дуге
+            base = base.lerp(mouth - up * DVec3::Y * (TALL * SIZE), lift) + over;
             turn = turn.slerp(up, lift);
-            grab += 0.02 * lift;
+            shoulder = shoulder.lerp(DVec3::new(0.85, -0.72, 0.35), lift);
+            grab -= 0.02 * lift;
+            fizz = t.filter(|&t| t > GULPS[0]);
         }
-        // Набирает: пробка снята, бутылка ложится боком в воду и выходит полной
+        // Набирает: по дуге к воде, куда смотрит прицел, горлышком вперёд; черпает и выходит с перелётом
+        let mut drips = [None; 6];
         if let Some(t) = self.fill {
-            let dip = smooth(0.24, 0.52, t) * (1.0 - smooth(0.8, 1.02, t));
-            let sway = (t * 15.0).sin() * 0.012 * dip;
-            base = base.lerp(DVec3::new(0.1 + sway, -0.2, -1.3), dip);
-            turn = turn.slerp(turned(-1.12, 0.32), dip);
-            shoulder = shoulder.lerp(DVec3::new(0.5, -0.75, 0.75), dip);
+            let dip = smooth(0.2, 0.5, t) - settle(OUT, OUT + 0.3, t);
+            let scoop = smooth(0.5, OUT, t);
+            let down = DQuat::from_rotation_y(1.0 - 0.25 * scoop) * DQuat::from_rotation_x(-1.95 + 0.85 * scoop);
+            let sway = ((t * 9.0).sin() * 0.02, (t * 13.0).cos() * 0.008);
+            let neck = DVec3::new(-0.06 + sway.0, -0.05 - 0.05 * arc(scoop) + sway.1, -1.36);
+            let over = DVec3::Y * (0.1 * arc((t - 0.2) / 0.3));
+            base = base.lerp(neck - down * DVec3::Y * (TALL * SIZE), dip) + over;
+            turn = turn.slerp(down, dip.clamp(0.0, 1.0));
+            shoulder = shoulder.lerp(DVec3::new(0.62, -0.85, 0.55), dip.clamp(0.0, 1.0));
+            fizz = Some(t).filter(|t| (DIPPED..OUT).contains(t));
+            for (k, drip) in drips.iter_mut().enumerate() {
+                let age = t - OUT - 0.1 - 0.055 * k as f64;
+                let from = turn * DVec3::new((k as f64 * 2.4).sin() * 0.05, 0.0, (k as f64 * 2.4).cos() * 0.05) * SIZE;
+                *drip = (0.0..0.34).contains(&age).then(|| (base + from - DVec3::Y * (2.6 * age * age), 0.012 * (1.0 - age)));
+            }
         }
+        // Крен от собственного движения: верх отстаёт
+        let calm = 0.075 * (1.0 - 0.7 * lift);
+        turn = DQuat::from_rotation_z(self.drag.x * calm) * DQuat::from_rotation_x(-self.drag.z * calm) * turn;
         let at = DAffine3::from_scale_rotation_translation(DVec3::splat(SIZE), turn, base);
-        let side = DVec3::new(0.088, 0.0, 0.012); // ладонь сбоку: воду видно
+        let side = DVec3::new(0.1 + 0.016 * lift, -0.02 * lift, 0.012); // ладонь сбоку: воду видно
         let right = Fist { at: base + turn * DVec3::Y * (grab * SIZE) + side, to: shoulder.normalize() };
-        // Левая рука: пришла, сжала пробку, вытащила, унесла вниз
-        let (o, mut left, mut cork) = (self.open, None, Some(at));
+        // Левая рука: приходит по дуге снизу, берёт пробку сбоку, проворачивает, выдёргивает и уносит вниз
+        let (mut left, mut cork) = (None, Some(at));
         if o > 0.0 {
-            let come = smooth(0.0, 0.36, o);
-            let pull = smooth(0.42, 0.66, o);
-            let gone = smooth(0.68, 1.0, o);
-            let shift = turn * DVec3::Y * (0.1 * pull) + DVec3::new(-0.13 * pull - 0.3 * gone, -0.75 * gone, 0.04 * pull);
-            let twist = DQuat::from_rotation_z(0.5 * pull) * DQuat::from_rotation_y(0.7 * smooth(0.3, 0.5, o));
-            let top = DVec3::Y * TALL;
+            let come = settle(0.0, 0.34, o);
+            let twist = smooth(0.3, 0.46, o);
+            let pull = settle(0.44, 0.66, o);
+            let gone = smooth(0.62, 1.0, o);
+            let shift = turn * DVec3::Y * (0.09 * pull)
+                + DVec3::new(-0.05 * pull - 0.3 * gone, 0.05 * arc(gone) - 0.72 * gone * gone, 0.03 * pull);
+            let roll = DQuat::from_rotation_z(0.35 * pull + 0.5 * gone) * DQuat::from_rotation_y(0.9 * twist);
+            let top = DVec3::Y * (TALL + 0.015);
             cork = (gone < 1.0).then(|| {
                 DAffine3::from_translation(shift)
                     * at
                     * DAffine3::from_translation(top)
-                    * DAffine3::from_quat(twist)
+                    * DAffine3::from_quat(roll)
                     * DAffine3::from_translation(-top)
             });
-            let fist = at.transform_point3(DVec3::Y * (TALL + 0.045)) + shift - DVec3::new(0.34, 0.62, 0.0) * (1.0 - come);
-            left = (gone < 1.0)
-                .then(|| Fist { at: fist + DVec3::new(-0.045, 0.0, 0.02), to: DVec3::new(-0.72, -0.62, 0.42).normalize() });
+            let away =
+                DVec3::new(-0.2, -0.62, 0.05) * (1.0 - come) - DVec3::X * (0.08 * arc(o / 0.34) * f64::from(u8::from(o < 0.34)));
+            let fist = at.transform_point3(top) + shift + away + DVec3::new(-0.088, -0.012 - 0.01 * twist, 0.012);
+            let to = DVec3::new(-0.5 - 0.12 * twist, -0.82, 0.3).normalize();
+            left = (gone < 1.0).then_some(Fist { at: fist, to });
         }
-        let bottle = Bottle { at, cork, level: self.level, dirty: self.dirty, up: self.slosh.up };
+        let bottle = Bottle { at, cork, level: self.level, dirty: self.dirty, up: self.slosh.up, fizz, drips };
         Pose { bottle: Some(bottle), food: DAffine3::IDENTITY, right: (right, 1.0), left, sunk }
     }
 
@@ -473,7 +568,7 @@ mod tests {
             let faces = water(0.5, up);
             assert!((volume(&faces) / want - 1.0).abs() < 0.03, "наклон {b}: {} и {want}", volume(&faces));
             for p in faces.iter().flat_map(|f| f.at) {
-                assert!((0.0119..=0.2701).contains(&p.y) && p.x.hypot(p.z) < 0.0633, "{p}");
+                assert!((0.0109..=0.2361).contains(&p.y) && p.x.hypot(p.z) < 0.0575, "{p}");
             }
             let top = faces.iter().filter(|f| f.top).flat_map(|f| f.at).map(|p| p.dot(up));
             let (lo, hi) = top.fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
@@ -535,7 +630,7 @@ mod tests {
         assert!(t.level < 0.01 && t.open == 0.0 && at(&t).bottle.unwrap().cork.is_some());
         // Набрал — полная
         t.fill(true);
-        for _ in 0..80 {
+        for _ in 0..90 {
             t.update(1.0 / 60.0, Some(Item::of("bottle_dirty")), 0, None, None);
         }
         assert!(!t.filling() && t.level > 0.99 && t.dirty);

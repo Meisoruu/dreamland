@@ -127,7 +127,7 @@ impl Caves {
         let giant = r.next() < 0.035;
         let radius = if giant { 52.0 + r.next() * 20.0 } else { 9.0 + r.next() * 18.0 };
         let (angle, kind, lake) = (r.next() * TURN, r.next(), r.next());
-        let height = f64::from(g.column(x as i32, z as i32).h);
+        let height = f64::from(g.cave_height(x as i32, z as i32));
         let node = Node { x, y, z, r: radius, giant, angle, kind, lake, height };
         let mut nodes = self.nodes.borrow_mut();
         if nodes.len() >= 1024 {
@@ -194,7 +194,7 @@ impl Caves {
                     line(&mut list, end(-42.0, from), end(42.0, to), 4.0, 0.0, Way::Canyon);
                 } else if n.kind < 0.5 {
                     let mut e = end(46.0, 0.0);
-                    e.y = f64::from(g.column(round(e.x) as i32, round(e.z) as i32).h + 1);
+                    e.y = f64::from(g.cave_height(round(e.x) as i32, round(e.z) as i32) + 1);
                     line(&mut list, at, e, 3.2, 3.0, Way::Mouth);
                 } else if n.kind < 0.68 {
                     line(&mut list, at, end(2.0, n.height), 2.4, 0.0, Way::Shaft);
@@ -305,6 +305,7 @@ impl Caves {
 
     /// Вырезает пещеры в готовом столбце и раскладывает породы. k — индекс столбца (x + z·16)
     pub fn carve(&self, g: &Generator, data: &mut Blocks, k: usize, xi: i32, zi: i32, h: i32) {
+        let dense = g.dense(xi, zi);
         let n = &g.noises;
         let solid = &tables().solid;
         let Field { a, b: rib, ref bands, ruin, lake, dry_from, opening, shaft, .. } = self.field(g, xi, zi, h);
@@ -340,6 +341,8 @@ impl Caves {
                 let stratum = if sure(8.0) && sure(17.0) { base } else { base + 0.8 * sin(x * 0.19 + y * 0.36) };
                 data[i] = if zone == VOLCANIC {
                     b::BASALT
+                } else if dense.bedded {
+                    b::STONE // пласты новой земли уже лежат
                 } else if stratum < 8.0 {
                     b::SLATE
                 } else if zone == LIMESTONE {
@@ -387,6 +390,7 @@ impl Caves {
                     };
                 }
             }
+            void = void || dense.hollow(yi, h);
             if void {
                 let level = if deep_world && yi < 48 { water } else { water.max(lake) };
                 let wet = y < dry_from && y <= level;

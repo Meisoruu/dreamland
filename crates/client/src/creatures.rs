@@ -8,21 +8,21 @@ use dreamland_core::blocks::shapes::{Blocks, ray_box};
 use dreamland_core::math::{Mulberry32, Point, atan2, clamp, exp, floor, hypot2};
 use dreamland_core::mobs::anim::{Action, Animator};
 use dreamland_core::mobs::cow::{BOXES, grown};
-use dreamland_core::mobs::enemies::{Kind, Species, State as FoeState, body, rules};
+use dreamland_core::mobs::enemies::{Blow, Kind, Species, State as FoeState, body, rules};
 use dreamland_core::mobs::motion::{Corpse, Playback, Track};
 use dreamland_core::mobs::sheep::clips::{self, Clip};
 use dreamland_core::mobs::sheep::faces::Face;
 use dreamland_core::mobs::sheep::rig::{HITBOX, Hitbox, to_local, turned};
 use dreamland_core::mobs::sheep::{LOOK_PITCH, LOOK_YAW, Pack, Segment};
 use dreamland_core::protocol::from_server::Enemies;
-use glam::{DAffine3, DQuat, DVec3};
+use glam::DAffine3;
 
 use crate::figure::{at, turn_to};
 use crate::light::Rgb;
 use crate::mobs::bones::SNAPS;
 use crate::mobs::flock::Body;
 use crate::mobs::foe::Moment;
-use crate::mobs::{bones, cow, foe, stock};
+use crate::mobs::{bones, cow, crag, foe, stock};
 use crate::particles::Kind as Mote;
 use crate::sight::Sight;
 
@@ -391,6 +391,8 @@ impl Herd {
 pub struct Foe {
     pub kind: Kind,
     pub armed: bool,
+    /// Каким приёмом бьёт Камнеспин
+    pub blow: Option<Blow>,
     pub at: Point,
     track: Track,
     /// Погиб: снимки сервера его больше не двигают
@@ -414,7 +416,7 @@ pub struct Foe {
     struck: bool,
     /// Сколько костей уже встало на место
     snap: usize,
-    /// Когда подаст голос и когда вспыхнет снова
+    /// Когда подаст голос; когда вспыхнет, бросит искры или поднимет пыль снова
     next: f64,
     flame: f64,
 }
@@ -434,12 +436,16 @@ pub struct Frame {
 pub enum Rig {
     Plain(foe::Rig),
     Bony(bones::Rig),
+    Rocky(crag::Rig),
 }
 
 impl Frame {
     fn new(kind: Kind, id: i64, armed: bool) -> Self {
-        let rig =
-            if kind == Kind::Skeleton { Rig::Bony(bones::Rig::new(id, armed)) } else { Rig::Plain(foe::Rig::new(kind, id)) };
+        let rig = match kind {
+            Kind::Skeleton => Rig::Bony(bones::Rig::new(id, armed)),
+            Kind::Crag => Rig::Rocky(crag::Rig::new(id)),
+            _ => Rig::Plain(foe::Rig::new(kind, id)),
+        };
         Self { rig, places: Vec::new(), blade: None, seen: false }
     }
 }
@@ -449,16 +455,12 @@ impl Foe {
     fn pose(&mut self, id: i64, t: f64, dt: f64, travel: f64, near: bool) {
         let c = self.species();
         let still = !near && !self.body.places.is_empty() && !matches!(self.state, FoeState::Death | FoeState::Rise);
-        let root = DAffine3::from_scale_rotation_translation(
-            DVec3::splat((1.0 - self.fade) / 16.0),
-            DQuat::from_rotation_y(self.yaw),
-            at(self.at),
-        );
         let m = Moment {
             id,
             at: at(self.at),
             yaw: self.yaw,
             state: self.state,
+            blow: self.blow,
             age: self.age,
             flash: self.flash,
             fade: self.fade,
@@ -468,10 +470,12 @@ impl Foe {
             speed: travel / dt.max(0.001),
             phase: self.phase,
         };
-        let body = &mut self.body;
+        let (root, body) = (m.root(), &mut self.body);
         (body.places, body.blade) = match &mut body.rig {
             Rig::Plain(r) if still => (r.place(root), None),
             Rig::Plain(r) => (r.pose(&m, c), None),
+            Rig::Rocky(r) if still => (r.place(root), None),
+            Rig::Rocky(r) => (r.pose(&m, c), None),
             Rig::Bony(r) if still => r.place(root),
             Rig::Bony(r) => r.pose(&m, c),
         };
@@ -492,16 +496,46 @@ impl Foe {
             say("idle");
             self.next = t + rules::QUIET + random.next() * rules::QUIET_EXTRA;
         }
-        if self.state == FoeState::Attack && !self.struck && self.age >= c.contact {
+        if self.kind == Kind::Crag {
+            self.pound(t, news);
+        } else if self.state == FoeState::Attack && !self.struck && self.age >= c.contact {
             self.struck = true;
             say(if self.armed { "blade" } else { "strike" });
-            if self.kind == Kind::Crag {
-                for i in 0..22 {
-                    let (s, c) = f64::from(i).sin_cos();
-                    let at = Point::new(self.at.x + s * 1.45, self.at.y + 0.14, self.at.z + c * 1.45);
-                    news.push(FoeNews::Puff(Mote::Dust, at, 2));
-                }
-            }
+        }
+    }
+
+    /// Приёмы Камнеспина: искры в замахе, пыль за тараном, волна от удара
+    fn pound(&mut self, t: f64, news: &mut Vec<FoeNews>) {
+        let Some(blow) = self.blow else { return };
+        let (a, at, yaw) = (blow.rules(), self.at, self.yaw);
+        let (ram, slam) = (blow == Blow::Rush, blow == Blow::Slam);
+        let spot = |angle: f64, r: f64, up: f64| Point::new(at.x + angle.sin() * r, at.y + up, at.z + angle.cos() * r);
+        if self.state == FoeState::PrepareAttack && t >= self.flame {
+            self.flame = t + 0.08;
+            news.push(FoeNews::Puff(Mote::Spark, spot(yaw, 0.55, 1.35), 2));
+        }
+        if ram && self.state == FoeState::Attack && t >= self.flame {
+            self.flame = t + 0.055;
+            news.push(FoeNews::Puff(Mote::Dust, spot(yaw, 0.0, 0.12), 3));
+        }
+        // Таран бьёт, когда остановился
+        let landed = if ram { self.state == FoeState::Recovery } else { self.state == FoeState::Attack && self.age >= a.contact };
+        if self.struck || !landed {
+            return;
+        }
+        self.struck = true;
+        news.push(FoeNews::Sound(self.kind, "strike", at));
+        let n = if slam { 32 } else { 13 };
+        let (kind, up) = match blow {
+            Blow::Slam => (Mote::Dust, 0.1),
+            Blow::Rush => (Mote::Dust, 0.45),
+            Blow::Sweep => (Mote::Spark, 1.18),
+        };
+        for i in 0..n {
+            let k = f64::from(i);
+            let angle = if slam { TAU * k / f64::from(n) } else { (k / f64::from(n - 1) - 0.5) * 2.0 * a.arc.acos() };
+            let r = a.range * if slam { 0.93 } else { 0.76 };
+            news.push(FoeNews::Puff(kind, spot(yaw + angle, r, up), if slam { 2 } else { 1 }));
         }
     }
 
@@ -545,6 +579,7 @@ impl Foes {
             let f = self.list.entry(e.id).or_insert_with(|| Foe {
                 kind: e.kind,
                 armed: e.armed,
+                blow: e.blow,
                 at: e.at,
                 track: Track::default(),
                 corpse: None,
@@ -581,6 +616,8 @@ impl Foes {
                         say("rise");
                         news.push(FoeNews::Puff(Mote::Dust, above(0.2), 7));
                     }
+                    // Плиты рассыпаются в пыль
+                    FoeState::Death if e.kind == Kind::Crag => news.push(FoeNews::Puff(Mote::Dust, above(0.25), 14)),
                     FoeState::Death => say("death"),
                     FoeState::Attack if e.armed => say("swing"),
                     FoeState::PrepareAttack => say("ready"),
@@ -592,7 +629,7 @@ impl Foes {
             if e.state == FoeState::Death {
                 f.corpse.get_or_insert_default();
             }
-            (f.state, f.age, f.hp, f.target) = (e.state, e.age, e.hp, e.target);
+            (f.state, f.age, f.hp, f.target, f.blow) = (e.state, e.age, e.hp, e.target, e.blow);
             (f.fire, f.serial, f.fade) = (e.fire, e.serial, e.fade);
             f.heading = if f.corpse.is_some() { f.yaw } else { e.yaw };
             f.route.clone_from(&e.route);

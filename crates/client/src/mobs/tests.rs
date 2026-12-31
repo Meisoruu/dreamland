@@ -1,4 +1,4 @@
-//! Позы сверяются с выгрузкой прежней игры: `golden/rigs.mjs`. Числа там — десятитысячные.
+//! Позы сверяются с выгрузкой прежней игры: `golden/rigs.mjs`, новые модели — `golden/foes.mjs`. Числа там — десятитысячные.
 
 use std::io::Read;
 
@@ -6,7 +6,7 @@ use dreamland_core::blocks::shapes::Blocks;
 use dreamland_core::blocks::{AIR, Id, STONE};
 use dreamland_core::math::{Mulberry32, Point};
 use dreamland_core::mobs::cow::{COW, CowAnimation, Expression, skinned};
-use dreamland_core::mobs::enemies::{Difficulty, Kind, State};
+use dreamland_core::mobs::enemies::{Blow, Difficulty, Kind, State};
 use dreamland_core::mobs::sheep::STATE_NAMES;
 use dreamland_core::mobs::sheep::clips::Clip;
 use dreamland_core::mobs::sheep::rig::PARTS;
@@ -16,13 +16,17 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use super::foe::Moment;
-use super::{bones, cow, flock, foe, stock};
+use super::{bones, cow, crag, flock, foe, stock};
 use crate::camera::Camera;
 use crate::creatures::{BeastNews, Foes, Herd};
 use crate::sight::Sight;
 
 pub fn golden() -> Value {
-    let raw = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../golden/rigs.json.gz")).unwrap();
+    unpack("rigs.json.gz")
+}
+
+fn unpack(file: &str) -> Value {
+    let raw = std::fs::read(format!("{}/../../golden/{file}", env!("CARGO_MANIFEST_DIR"))).unwrap();
     let mut out = String::new();
     flate2::read::GzDecoder::new(&raw[..]).read_to_string(&mut out).unwrap();
     serde_json::from_str(&out).unwrap()
@@ -87,23 +91,38 @@ fn pictures_and_meshes_match() {
 
 #[test]
 fn foes_move_the_same_way() {
-    let g = golden();
+    let (old, g) = (golden(), unpack("foes.json.gz"));
+    for blow in Blow::ALL {
+        let (r, v) = (blow.rules(), &g["blows"][blow.key()]);
+        let mine = [r.wind, r.contact, r.attack, r.recover, r.range, r.damage, r.push, r.arc];
+        let names = ["wind", "contact", "attack", "recover", "range", "damage", "push", "arc"];
+        assert_eq!(mine.map(Some), names.map(|n| v[n].as_f64()), "{blow:?}");
+    }
+    let rush = ["speed", "min", "max", "cooldown"].map(|n| g["blows"]["rush"][n].as_f64());
+    assert_eq!([Blow::RUSH_SPEED, Blow::RUSH_FROM, Blow::RUSH_TO, Blow::RUSH_EVERY].map(Some), rush);
     near(&bones::SNAPS, &numbers(&g["snaps"]).iter().map(|v| v * 1e4).collect::<Vec<_>>(), 0.01, "стук костей");
-    for f in g["foes"].as_array().unwrap() {
+    // Шорох прежний, у остальных новые модели
+    let rustle = old["foes"].as_array().unwrap().iter().filter(|f| f["kind"] == "rustle").map(|f| (f, 13));
+    let fresh = g["foes"].as_array().unwrap().iter().map(|f| (f, 14));
+    let mut blows = Vec::new();
+    for (f, tail) in rustle.chain(fresh) {
         let (kind, id) = (Kind::find(f["kind"].as_str().unwrap()).unwrap(), f["id"].as_i64().unwrap());
         let armed = f["armed"].as_bool().unwrap();
         let c = kind.species(armed);
-        let bony = kind == Kind::Skeleton;
-        let (mut rig, mut skeleton) = (foe::Rig::new(if bony { Kind::Dusk } else { kind }, id), bones::Rig::new(id, armed));
+        let (bony, rocky) = (kind == Kind::Skeleton, kind == Kind::Crag);
+        let (mut rig, mut skeleton) =
+            (foe::Rig::new(if rocky || bony { Kind::Dusk } else { kind }, id), bones::Rig::new(id, armed));
+        let mut stone = crag::Rig::new(id);
+        let bricks = if rocky { stone.parts.clone() } else { skeleton.parts.clone() };
         let parts = f["parts"].as_array().unwrap();
-        assert_eq!(parts.len(), if bony { skeleton.parts.len() } else { rig.parts.len() }, "{kind:?}: сколько коробок");
+        assert_eq!(parts.len(), if bony || rocky { bricks.len() } else { rig.parts.len() }, "{kind:?}: сколько коробок");
         for (n, p) in parts.iter().enumerate() {
             let want = numbers(p);
-            let (color, glow, tile) = if bony {
-                let p = skeleton.parts[n];
+            let (color, glow, tile) = if bony || rocky {
+                let p = bricks[n];
                 ([p.light; 3], p.glow, f64::from(p.tile))
             } else {
-                (rig.parts[n].color, rig.parts[n].glow, -1.0)
+                (rig.parts[n].color, rig.parts[n].glow, rig.parts[n].tile.map_or(-1.0, f64::from))
             };
             near(&color, &want, 1.0, &format!("{kind:?}, цвет коробки {n}"));
             assert_eq!((f64::from(u8::from(glow)), tile), (want[3], want[4]), "{kind:?}, коробка {n}");
@@ -115,6 +134,7 @@ fn foes_move_the_same_way() {
                 at: DVec3::new(v(2), v(3), v(4)),
                 yaw: v(5),
                 state: State::find(s[8].as_str().unwrap()).unwrap(),
+                blow: s[13].as_str().and_then(Blow::find),
                 age: v(9),
                 flash: v(7),
                 fade: v(10),
@@ -124,22 +144,31 @@ fn foes_move_the_same_way() {
                 speed: v(12),
                 phase: v(6),
             };
-            let (places, blade) = if bony { skeleton.pose(&m, c) } else { (rig.pose(&m, c), None) };
-            if m.state == State::Death && !bony {
+            let (places, blade) = match kind {
+                Kind::Skeleton => skeleton.pose(&m, c),
+                Kind::Crag => (stone.pose(&m, c), None),
+                _ => (rig.pose(&m, c), None),
+            };
+            if m.state == State::Death && !bony && !rocky {
                 continue; // прежний и после смерти дышал и вертел головой — dead_foes_lie_still
             }
-            let Some(want) = s.get(13) else { continue };
-            let what = format!("{kind:?} №{id}, шаг {n}, {:?}", m.state);
+            let Some(want) = s.get(tail) else { continue };
+            let what = format!("{kind:?} №{id}, шаг {n}, {:?} {:?}", m.state, m.blow);
+            blows.extend(m.blow.filter(|_| m.state == State::Attack));
             for (k, (p, w)) in places.iter().zip(numbers(want).as_chunks::<12>().0).enumerate() {
                 matrix(p, w, 3.0, &format!("{what}, коробка {k}"));
             }
-            if bony {
-                assert!((skeleton.glow - v(14)).abs() < 1e-6, "{what}: глаза");
+            if bony || rocky {
+                let glow = if rocky { stone.glow } else { skeleton.glow };
+                assert!((glow - v(tail + 1)).abs() < 1e-6, "{what}: свет");
             }
             if let Some(blade) = blade {
-                matrix(&blade, &numbers(&s[15]), 3.0, &format!("{what}, меч"));
+                matrix(&blade, &numbers(&s[tail + 2]), 3.0, &format!("{what}, меч"));
             }
         }
+    }
+    for blow in Blow::ALL {
+        assert!(blows.contains(&blow), "не снят приём {blow:?}");
     }
 }
 
@@ -317,6 +346,7 @@ fn dead_foes_lie_still() {
                     id: 1,
                     kind,
                     armed: false,
+                    blow: None,
                     at,
                     yaw: if dead { 0.0 } else { 1.57 },
                     state: if dead { State::Death } else { State::Chase },
@@ -438,4 +468,54 @@ fn studio_touches_one_cow() {
     assert_eq!((one.anim(), one.frame(6.0), one.expression()), (CowAnimation::Walk, 12, Some(Expression::Angry)));
     assert_eq!((one.sent(), two.anim(), two.frame(6.0)), (CowAnimation::Idle, CowAnimation::Idle, 31));
     assert_eq!(two.expression(), Some(Expression::Neutral));
+}
+
+/// Приёмы Камнеспина: при ударе по земле обе руки её касаются, а плиты погибшего под неё не проваливаются
+#[test]
+fn crag_blows_touch_the_ground() {
+    let c = Kind::Crag.species(false);
+    let mut rig = crag::Rig::new(2);
+    let mut m = Moment {
+        id: 2,
+        at: DVec3::ZERO,
+        yaw: 0.0,
+        state: State::Idle,
+        blow: None,
+        age: 0.0,
+        flash: 0.0,
+        fade: 0.0,
+        hunts: true,
+        dt: 1.0 / 60.0,
+        t: 0.0,
+        speed: 0.0,
+        phase: 0.0,
+    };
+    let low = |place: &DAffine3| {
+        let corner = |k: i32| DVec3::from_array([0, 1, 2].map(|a| f64::from(k >> a & 1) - 0.5));
+        (0..8).map(|k| place.transform_point3(corner(k)).y).fold(f64::MAX, f64::min)
+    };
+    for blow in Blow::ALL {
+        let a = blow.rules();
+        for (state, time) in [(State::PrepareAttack, a.wind), (State::Attack, a.attack), (State::Recovery, a.recover)] {
+            (m.state, m.blow) = (state, Some(blow));
+            for i in 0..=(time * 60.0).round() as i32 {
+                m.age = f64::from(i) / 60.0;
+                m.t += m.dt;
+                let places = rig.pose(&m, c);
+                assert!(places.iter().all(|p| p.is_finite()));
+                if blow == Blow::Slam && state == State::Attack && i == 18 {
+                    for side in 0..2 {
+                        let fist = rig.fist(side);
+                        let y = places.iter().zip(&rig.parts).filter(|(_, p)| p.bone == fist).map(|(p, _)| low(p));
+                        let y = y.fold(f64::MAX, f64::min);
+                        assert!(y.abs() < 0.06, "рука {side} на высоте {y}");
+                    }
+                }
+            }
+        }
+    }
+    (m.state, m.age) = (State::Death, 0.65);
+    let places = rig.pose(&m, c);
+    assert_eq!(rig.glow, 0.0, "ядро погасло");
+    assert!(places.iter().all(|p| low(p) >= -0.001), "плита ушла под землю");
 }

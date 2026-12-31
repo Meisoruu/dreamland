@@ -141,12 +141,12 @@ fn network() {
 
 #[test]
 fn replies() {
-    let good = r#"{"game":"dreamland","id":"0123456789abcdef","v":32,"version":"1.2.3","max":16,"name":" Мой  мир ","port":25565,"players":3}"#;
+    let good = r#"{"game":"dreamland","id":"0123456789abcdef","v":33,"version":"1.2.3","max":16,"name":" Мой  мир ","port":25565,"players":3}"#;
     let ip = "192.168.1.7".parse().unwrap();
     let game = lan::parse_reply(good.as_bytes(), ip).unwrap();
     assert_eq!((game.name.as_str(), game.port, game.players, game.max, game.same), ("Мой мир", 25565, 3, 16, true));
     let change = |a: &str, b: &str| lan::parse_reply(good.replace(a, b).as_bytes(), ip);
-    assert!(!change(":32", ":31").unwrap().same);
+    assert!(!change(":33", ":32").unwrap().same);
     assert_eq!(change(" Мой  мир ", " ").unwrap().name, "Мир");
     assert_eq!(change("\"players\":3", "\"players\":-3").unwrap().players, 0);
     for (a, b) in [

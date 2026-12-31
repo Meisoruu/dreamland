@@ -1,5 +1,28 @@
 [
   {
+    "version": "2.5.0",
+    "en": [
+      "New main menu: a landscape in the background, a new logo and panels that slide in with a gust of wind.",
+      "The menu has music now. It starts after 10 seconds of quiet, and after a song the menu stays quiet for one to three minutes.",
+      "\"My worlds\" is now a full-screen list with a picture of each world, taken where you left it. Worlds from older versions get their picture after the next visit.",
+      "The pause menu is new. Your own world stops completely while the game is paused; a world open to the network keeps going.",
+      "To play with friends, open your world, pause and press \"Open to network\". The same menu lets you copy the address, see who is playing, remove a player and close access without leaving the world. There is no separate \"Create server\" button any more.",
+      "Separate volume settings for music, blocks, surroundings and players.",
+      "Esc no longer gets lost if you press it right as the world appears.",
+      "Versions 2.5.0 and 2.4.0 can play together online."
+    ],
+    "ru": [
+      "Новое главное меню: пейзаж на фоне, новый логотип и панели, которые выезжают с шумом ветра.",
+      "В меню появилась музыка. Она начинается после 10 секунд тишины, а после песни меню молчит от одной до трёх минут.",
+      "«Мои миры» — теперь список на весь экран с картинкой каждого мира: такой, каким вы его оставили. У миров из старых версий картинка появится после следующего захода.",
+      "Новое меню паузы. Свой мир на паузе полностью останавливается, а открытый для сети продолжает идти.",
+      "Чтобы играть с друзьями, зайдите в свой мир и на паузе нажмите «Открыть для сети». Там же можно скопировать адрес, посмотреть игроков, исключить кого-то и закрыть доступ, не выходя из мира. Отдельной кнопки «Создать сервер» больше нет.",
+      "Отдельная громкость музыки, блоков, окружения и игроков.",
+      "Esc больше не теряется, если нажать его сразу после появления мира.",
+      "Версии 2.5.0 и 2.4.0 могут играть по сети вместе."
+    ]
+  },
+  {
     "version": "2.4.0",
     "en": [
       "Saplings of five trees: oak, birch, spruce, acacia and willow. They sometimes drop from the leaves of their own tree. Plant one on soil and in 5 to 10 minutes it grows into a real tree. Fertilizer speeds it up.",

@@ -72,6 +72,10 @@ pub fn run(note: &str, folder: &Path, mut shell: Shell, data: &Path, api: Api, s
             out += &format!("{text}\n");
         }
     }
+    if p.shell.last_picture() {
+        let mut scene = p.drawer.prepare(&p.gpu, &mut p.renderer, &mut p.shell, p.size, 0.0);
+        p.drawer.remember(&p.gpu, &mut p.renderer, &mut p.shell, &mut scene, p.size);
+    }
     let errors = p.gpu.errors();
     p.shell.close();
     if errors.is_empty() { Ok(out) } else { Err(format!("ошибки видеокарты: {}", errors.join("; "))) }
@@ -93,7 +97,10 @@ impl Play {
         if let Some(s) = &mut self.shell.session {
             s.cues.clear();
         }
-        self.drawer.prepare(&self.gpu, &mut self.renderer, &mut self.shell, self.size, dt);
+        let mut scene = self.drawer.prepare(&self.gpu, &mut self.renderer, &mut self.shell, self.size, dt);
+        if self.shell.wants_picture() {
+            self.drawer.remember(&self.gpu, &mut self.renderer, &mut self.shell, &mut scene, self.size);
+        }
         self.spent.push([now, ruled, was.elapsed().as_secs_f64() * 1e3 - ruled]);
         self.gpu.queue.submit([]);
         self.shell.shown(dt * 1e3, was.elapsed().as_secs_f64() * 1e3, (0, 0)); // проверка FPS считает кадры
@@ -377,7 +384,7 @@ impl Play {
             if let Some(s) = &mut self.shell.session {
                 for cue in s.cues.drain(..) {
                     let (name, gain, side) = match cue {
-                        Cue::Sound(name, gain, side) => (name, gain, side),
+                        Cue::Sound(name, gain, side) | Cue::World(name, gain, side) => (name, gain, side),
                         Cue::Spin(t) => ("меч крутится", t, 0.0),
                         Cue::Ring(t) => ("звон", t, 0.0),
                         Cue::Music(name) => (name, 1.0, 0.0),

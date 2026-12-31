@@ -92,7 +92,7 @@ impl Cave {
             }
         }
         if self.cool <= 0.0 {
-            cues.push(Cue::Sound(sound, 0.12 + self.room * 0.28, pan));
+            cues.push(Cue::World(sound, 0.12 + self.room * 0.28, pan));
             self.cool = 4.0 + random.next() * 11.0;
         }
     }

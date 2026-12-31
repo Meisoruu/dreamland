@@ -80,6 +80,8 @@ const FORGET_EVERY: f64 = 1.0;
 pub enum Cue {
     /// Громкость до настроек и сторона −1…1
     Sound(&'static str, f64, f64),
+    /// То же, но звучит сам мир — животное, враг, капля в пещере: громкость у «Окружения», какой бы ни был звук
+    World(&'static str, f64, f64),
     /// Меч крутится столько секунд; оборван
     Spin(f64),
     StopSpin,
@@ -617,11 +619,7 @@ impl Session {
             }
             return;
         }
-        let live = self.live();
-        if live != self.input.enabled {
-            self.input.enabled = live;
-            self.input.release();
-        }
+        self.listen();
         self.input.sensitivity = ctx.settings.sensitivity;
         self.input.update(dt, ctx.binds);
         let look = self.input.take_look();
@@ -807,7 +805,17 @@ impl Session {
     }
 
     /// Нажали клавишу или кнопку мыши. Чат, окна и пауза получают их раньше, чем игра
+    /// Слышит ли игра клавиши: да, пока игрок в мире и поверх ничего не открыто
+    fn listen(&mut self) {
+        let live = self.live();
+        if live != self.input.enabled {
+            self.input.enabled = live;
+            self.input.release();
+        }
+    }
+
     pub fn press(&mut self, press: &Press, ctx: &Ctx) {
+        self.listen(); // мир мог появиться только что, и ждать следующего кадра клавиша не должна
         let acts = ctx.binds.matches(press, Place::Play);
         if self.bed.is_some() && !self.paused {
             if acts.iter().any(|a| ["jump", "pause", "inventory"].contains(a)) {
@@ -863,6 +871,14 @@ impl Session {
     pub fn opened(&mut self) {
         if std::mem::take(&mut self.local) && self.paused {
             self.cues.push(Cue::Hush(false)); // часы мира сервер пустил сам
+        }
+    }
+
+    /// Доступ по сети закрыт: мир снова только свой, и пауза его останавливает
+    pub fn closed(&mut self) {
+        if !std::mem::replace(&mut self.local, true) && self.paused {
+            self.link.send(FromClient::Pause(true));
+            self.cues.push(Cue::Hush(true));
         }
     }
 

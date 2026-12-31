@@ -67,7 +67,7 @@ pub fn material(id: Id) -> Option<&'static str> {
 const MATERIALS: [&str; 10] = ["cactus", "dirt", "glass", "grass", "gravel", "leaves", "sand", "stone", "wood", "wool"];
 
 /// Все записанные звуки
-pub const BANK: [&str; 113] = [
+pub const BANK: [&str; 114] = [
     "airPop",
     "barrel",
     "bird",
@@ -127,6 +127,7 @@ pub const BANK: [&str; 113] = [
     "land",
     "moo",
     "open",
+    "panel",
     "pickup",
     "place:cactus",
     "place:dirt",
@@ -234,6 +235,35 @@ pub fn gain(volume: f64) -> f64 {
     v * v
 }
 
+/// Какой ползунок настроек отвечает за звук
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Group {
+    /// Ломают, ставят, открывают, обрабатывают
+    Blocks,
+    /// Шаги, удары, еда, вещи в руках
+    Players,
+    /// Природа, огонь, вода, животные и враги
+    World,
+    /// Погода: свою громкость она получает там, где рождается
+    Weather,
+}
+
+pub fn group(name: &str) -> Group {
+    if ["hit:", "break:", "place:"].iter().any(|s| name.starts_with(s)) {
+        return Group::Blocks;
+    }
+    if name.starts_with("step:") {
+        return Group::Players;
+    }
+    match name {
+        "barrel" | "close" | "door" | "gate" | "grow" | "hoe" | "ignite" | "open" | "timber" => Group::Blocks,
+        "airPop" | "catch" | "chew" | "crunch" | "drink" | "fill" | "hurt" | "jump" | "land" | "pickup" | "poison" | "shear"
+        | "sip" | "snore" | "splash" | "swim" | "swing" | "toolBreak" | "toss" | "transfer" => Group::Players,
+        "bird" | "cricket" | "rain" | "rainWood" | "sizzle" | "thunder" | "wind" => Group::Weather,
+        _ => Group::World,
+    }
+}
+
 const STRIDE: f64 = 1.7;
 
 /// Шаги по пройденному пути: на земле, не в полёте и не в воде
@@ -275,6 +305,13 @@ mod tests {
     use dreamland_core::blocks::{LOG, STONE, WATER};
 
     use super::*;
+
+    #[test]
+    fn every_slider_has_its_sounds() {
+        assert_eq!((group("break:stone"), group("door")), (Group::Blocks, Group::Blocks));
+        assert_eq!((group("step:snow"), group("hurt")), (Group::Players, Group::Players));
+        assert_eq!((group("crag_step"), group("crackle"), group("wind")), (Group::World, Group::World, Group::Weather));
+    }
 
     #[test]
     fn names_and_steps() {

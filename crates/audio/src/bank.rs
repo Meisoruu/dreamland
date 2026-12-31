@@ -5,6 +5,8 @@ use std::f64::consts::PI;
 static EFFECTS: &[u8] = include_bytes!("../data/effects.wav");
 /// Шаги по снегу: `tools/make-snow-steps.mjs`. В банке идут сразу за остальными
 static SNOW: &[u8] = include_bytes!("../data/snow.wav");
+/// Ветер панелей меню: `tools/make-panel-wind.mjs`, следом за снегом
+static PANEL: &[u8] = include_bytes!("../data/panel.wav");
 static START: &[u8] = include_bytes!("../data/start.mp3");
 
 /// Все эффекты подряд, один канал
@@ -30,6 +32,7 @@ impl Bank {
 fn all() -> (u32, Vec<i16>) {
     let (rate, mut pcm) = wav(EFFECTS);
     pcm.extend(wav(SNOW).1);
+    pcm.extend(wav(PANEL).1);
     (rate, pcm)
 }
 
@@ -173,7 +176,7 @@ mod tests {
     fn every_take_fits_the_bank() {
         let (rate, pcm) = all();
         assert_eq!(rate, 24000);
-        assert_eq!(PALETTE.len(), 113);
+        assert_eq!(PALETTE.len(), 114);
         assert!(PALETTE.is_sorted_by_key(|r| r.0));
         for (name, takes) in PALETTE {
             for &(start, long) in *takes {

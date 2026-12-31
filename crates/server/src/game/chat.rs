@@ -134,7 +134,7 @@ impl Game {
             Some(other) if other == id => self.say(id, "Себя выгнать нельзя."),
             Some(other) => {
                 self.announce(format!("{} выгнан хостом", self.nick_of(other)));
-                self.reject(other, "kicked", "Хост выгнал вас с сервера.");
+                self.reject(other, "kicked", "Хозяин исключил тебя из мира.");
             }
         }
     }

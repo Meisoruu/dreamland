@@ -239,6 +239,14 @@ impl Game {
         if let Some(w) = &self.window {
             w.set_visible(false); // мир дописывается уже без окна
         }
+        if end.is_ok()
+            && self.shell.last_picture()
+            && let Some(Screen { gpu, renderer, config, .. }) = &mut self.screen
+        {
+            let size = (config.width, config.height);
+            let mut scene = self.drawer.prepare(gpu, renderer, &mut self.shell, size, 0.0);
+            self.drawer.remember(gpu, renderer, &mut self.shell, &mut scene, size);
+        }
         self.shell.close();
         log::info!("Выход");
         self.end = Some(end);
@@ -415,7 +423,7 @@ impl Game {
         if self.end.is_some() {
             return;
         }
-        self.ears.hear(&mut self.shell);
+        self.ears.hear(&mut self.shell, self.shown);
         self.grab(self.focused && self.shell.grab());
         if self.cursor != self.shell.ui.cursor {
             self.cursor = self.shell.ui.cursor;
@@ -426,7 +434,10 @@ impl Game {
             });
         }
         let Some(screen) = &mut self.screen else { return };
-        let scene = self.drawer.prepare(&screen.gpu, &mut screen.renderer, &mut self.shell, size, dt);
+        let mut scene = self.drawer.prepare(&screen.gpu, &mut screen.renderer, &mut self.shell, size, dt);
+        if self.shell.wants_picture() {
+            self.drawer.remember(&screen.gpu, &mut screen.renderer, &mut self.shell, &mut scene, size);
+        }
         if window.is_minimized() == Some(true) {
             // Рисовать некуда, но мир идёт дальше
             screen.gpu.queue.submit([]);
@@ -698,6 +709,7 @@ impl ApplicationHandler for Game {
 
     fn window_event(&mut self, events: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         match event {
+            WindowEvent::CloseRequested if !self.shell.may_quit() => {} // сначала спросим хозяина мира с гостями
             WindowEvent::CloseRequested => self.finish(events, Ok(())),
             WindowEvent::Resized(size) => {
                 if let Some(screen) = &mut self.screen

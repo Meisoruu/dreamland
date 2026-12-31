@@ -51,7 +51,7 @@ impl Game {
         }
         if m.v != Some(i64::from(PROTOCOL)) {
             let yours = m.v.map_or("неизвестная".into(), |v| v.to_string());
-            let text = format!("Версия игры не совпадает: у сервера {PROTOCOL}, у вас {yours}. Скачайте одинаковую версию.");
+            let text = format!("Версия игры не совпадает: у сервера {PROTOCOL}, у тебя {yours}. Нужна одинаковая версия.");
             return self.reject(id, "version", text);
         }
         let mut nick = clean_nick(&m.nick);

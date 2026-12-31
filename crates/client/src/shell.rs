@@ -3,14 +3,19 @@
 
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread::{self, JoinHandle};
 
+use dreamland_art::preview;
+use dreamland_art::shelf::Picture;
 use dreamland_core::protocol::Address;
 use dreamland_core::protocol::from_server::{FromServer, Welcome};
 use dreamland_server::game::Options;
 use dreamland_server::host::{Notice, Open, Server, Setup as ServerSetup};
 use dreamland_server::net::lan;
+use dreamland_server::safe_file::{self, SafeFile};
 use dreamland_server::worlds;
 
 use crate::bench::{self, Check, verdict};
@@ -20,12 +25,15 @@ use crate::field::Edit;
 use crate::graphics::Graphics;
 use crate::hud::{Act, Hud};
 use crate::link::{Link, News};
-use crate::menu::{Desk, Game, Hosting, Menu, Order, Page, Status};
+use crate::menu::{Desk, Game, Lan, Menu, Order, Page, Status};
 use crate::pack::{Deed, Pack};
 use crate::session::{Ctx, Session, Setup, Stage, Window};
 use crate::settings::Memory;
 use crate::studio::Studio;
 use crate::ui::{Events, Key, Ui, font, rgb, rgba};
+
+#[cfg(test)]
+mod tests;
 
 /// Как часто спрашивать сеть об играх, с
 const SEARCH_EVERY: f64 = 1.5;
@@ -36,7 +44,6 @@ const DOUBLE: f64 = 0.4;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
     Single,
-    Host,
     Remote,
     Bench,
 }
@@ -45,7 +52,6 @@ pub enum Kind {
 #[derive(Clone, Debug)]
 enum Last {
     World { id: String, name: String },
-    Host { world: String, port: u16 },
     Remote(Address),
 }
 
@@ -58,12 +64,10 @@ struct Entering {
     wake: bool,
 }
 
-/// Плашка внизу: мир не сохраняется, восстановлен из копии, сервер упал
+/// Плашка внизу: мир не сохраняется, восстановлен из копии
 #[derive(Clone, Debug)]
 struct Banner {
     text: String,
-    /// Кнопка «Запустить снова»
-    restart: bool,
     log: bool,
 }
 
@@ -105,8 +109,17 @@ pub struct Shell {
     pub session: Option<Session>,
     pub kind: Kind,
     server: Option<Server>,
-    hosting: Option<Hosting>,
-    crashed: bool,
+    /// Название мира, в котором играют
+    world: String,
+    /// Свой мир открыт для сети
+    lan: Option<Lan>,
+    /// Через сколько кадров его открыть: сначала покажем, что это началось. 0 — не просили
+    opening: u8,
+    /// Мир закрывается, как только окно его снимет
+    parting: bool,
+    /// Сколько раз миры на диске менялись в стороне и сколько из них меню уже видело
+    written: Arc<AtomicU32>,
+    noticed: u32,
     /// Мир запускается в своём потоке
     starting: Option<(Receiver<Started>, Last, bool)>,
     entering: Option<Entering>,
@@ -120,6 +133,8 @@ pub struct Shell {
     found: Option<Vec<lan::Found>>,
     search: Option<Receiver<Vec<lan::Found>>>,
     search_at: f64,
+    /// Название мира, которое спросили у компьютера друга
+    naming: Option<Receiver<String>>,
     /// Свой скин, PNG в base64
     pub skin: Option<String>,
     pub bench: Option<Check>,
@@ -162,7 +177,7 @@ impl Shell {
         }
         let binds = Binds::new(&memory.settings.binds);
         let worlds = data.join("worlds");
-        let menu = Menu::new(worlds.clone(), &memory.settings.nick, memory.settings.port);
+        let menu = Menu::new(worlds.clone(), &memory.settings.nick);
         Self {
             worlds,
             binds,
@@ -174,8 +189,12 @@ impl Shell {
             session: None,
             kind: Kind::Single,
             server: None,
-            hosting: None,
-            crashed: false,
+            world: String::new(),
+            lan: None,
+            opening: 0,
+            parting: false,
+            written: Arc::default(),
+            noticed: 0,
             starting: None,
             entering: None,
             closing: Vec::new(),
@@ -187,6 +206,7 @@ impl Shell {
             found: None,
             search: None,
             search_at: 0.0,
+            naming: None,
             skin: None,
             bench: None,
             studio: None,
@@ -233,6 +253,17 @@ impl Shell {
     /// Мир на экране: рисовать ли сцену
     pub fn playing(&self) -> bool {
         self.session.as_ref().is_some_and(|s| s.stage == Stage::Playing)
+    }
+
+    /// Открыто главное меню: мир не идёт и не загружается. Подключение к другу, пока он не ответил, — ещё меню
+    pub fn at_menu(&self) -> bool {
+        let entering = self.entering.as_ref().is_some_and(|e| e.kind != Kind::Remote);
+        self.session.is_none() && self.starting.is_none() && self.bench.is_none() && !entering
+    }
+
+    /// Насколько размыт мир под паузой, 0…1
+    pub fn haze(&self) -> f32 {
+        if self.open { self.menu.haze(self.now) } else { 0.0 }
     }
 
     pub fn moved(&mut self, x: f32, y: f32) {
@@ -310,6 +341,7 @@ impl Shell {
         if let Some(st) = &mut self.studio {
             return st.press(press.code);
         }
+        self.follow_pause(); // «Продолжить» нажали в прошлом кадре — эта клавиша уже для игры
         if self.open && self.menu.wants_key() {
             if !repeat && !press.code.starts_with("Mouse") {
                 self.menu.key(&press, true, &mut self.binds);
@@ -466,6 +498,9 @@ impl Shell {
         log::error!("показана ошибка: {text}");
         self.failure = text.to_owned();
         self.open = true;
+        if back == Page::Connect {
+            return self.menu.connect_failed(text);
+        }
         self.menu.say(Status { text: text.to_owned(), progress: None, back, retry, log: true });
     }
 
@@ -479,10 +514,20 @@ impl Shell {
         let bench = self.kind == Kind::Bench;
         if let Some(server) = self.server.take() {
             let worlds = self.worlds.clone();
+            let played = match &self.last {
+                Some(Last::World { id, .. }) if !bench => Some(id.clone()),
+                _ => None,
+            };
+            let written = self.written.clone();
             self.closing.push(thread::spawn(move || {
                 if !server.stop() {
                     log::error!("Мир не записался при выходе");
                 }
+                // В списке миров — время, когда из него вышли
+                if let Some(Err(e)) = played.map(|id| worlds::touch(&worlds, &id)) {
+                    log::warn!("Время игры не записалось: {e}");
+                }
+                written.fetch_add(1, Ordering::Relaxed);
                 if bench && let Err(e) = worlds::clear_bench(&worlds) {
                     log::warn!("Временный мир не стёрся, сотрётся в следующий раз: {e}");
                 }
@@ -505,15 +550,9 @@ impl Shell {
     }
 
     pub fn play(&mut self, world: &str, name: &str, fresh: bool) {
-        if self.hosting.is_some() && !self.crashed {
-            let text = "Сейчас работает ваш сервер — к нему могут быть подключены друзья. Сначала остановите его кнопкой \
-                        «Остановить сервер», потом запускайте одиночную игру.";
-            return self.say(text, Page::Hosting);
-        }
-        if std::mem::take(&mut self.crashed) {
-            (self.hosting, self.banner) = (None, None);
-        }
-        self.say("Запуск мира…", Page::Main);
+        // Не запустится — «Назад» ведёт туда, откуда запускали
+        let back = self.menu.origin();
+        self.say("Запуск мира…", back);
         let (root, id) = (self.worlds.clone(), world.to_owned());
         self.kind = Kind::Single;
         let last = Last::World { id: id.clone(), name: name.to_owned() };
@@ -521,9 +560,6 @@ impl Shell {
     }
 
     pub fn start_bench(&mut self) {
-        if self.hosting.is_some() && !self.crashed {
-            return self.play("", "", false);
-        }
         self.stop_server();
         self.bench = Some(Check::new());
         self.kind = Kind::Bench;
@@ -536,29 +572,16 @@ impl Shell {
         });
     }
 
-    fn start_host(&mut self, world: &str, port: u16) {
-        self.say("Запуск сервера…", Page::Create);
-        self.kind = Kind::Host;
-        let (root, id, host) = (self.worlds.clone(), world.to_owned(), self.host);
-        self.start(Last::Host { world: id.clone(), port }, false, move || {
-            let mut server = open_world(&root, &id, false)?;
-            let name = worlds::info(&root, &id).map_or("Мир сервера".into(), |w| w.name);
-            match server.listen(Open { host, port, name: Some(name) }) {
-                Ok(_) => Ok(server),
-                Err(e) => {
-                    server.stop();
-                    Err(e)
-                }
-            }
-        });
-    }
-
     pub fn connect(&mut self, address: Address) {
         let nick = self.nick();
         let label = address.label.clone();
         self.note(&format!("подключение к {label}"));
         self.say(&format!("Подключение к {label}…"), Page::Connect);
         self.kind = Kind::Remote;
+        // Название мира друга известно, если он нашёлся в сети сам. Иначе спросим у его компьютера, а пока это адрес
+        let found = self.found.iter().flatten().find(|g| g.address.to_string() == address.host && g.port == address.port);
+        self.naming = if found.is_none() { ask_name(&address) } else { None };
+        self.world = found.map_or_else(|| label.clone(), |g| g.name.clone());
         self.last = Some(Last::Remote(address.clone()));
         let resume = self.memory.key(&label, &nick);
         self.entering = Some(Entering { link: Link::net(address, &nick, resume), kind: Kind::Remote, label, wake: false });
@@ -607,22 +630,80 @@ impl Shell {
         }
         self.session = Some(s);
         self.hud = Hud::new();
-        self.say("Загрузка мира…", Page::Main);
+        self.say("Загрузка мира…", self.menu.origin());
         self.menu.status.progress = Some(0.0);
     }
 
-    /// Выйти из мира в меню
+    /// Выйти из мира в меню. Свой мир сначала снимают на память: до следующего кадра он ещё цел
     pub fn leave(&mut self) {
+        let alive = self.session.as_ref().is_some_and(|s| s.ended.is_none());
+        if self.kind == Kind::Single && alive && self.playing() && !self.parting {
+            self.parting = true;
+        } else {
+            self.part();
+        }
+    }
+
+    fn part(&mut self) {
+        self.parting = false;
         if let Some(s) = &mut self.session {
             s.leave();
         }
     }
 
+    /// Окну: нужен снимок мира — вид из глаз, без руки, надписей и меню
+    pub fn wants_picture(&self) -> bool {
+        self.parting
+    }
+
+    /// Окно закрывают прямо из своего мира: снимок нужен и тогда
+    pub fn last_picture(&self) -> bool {
+        self.kind == Kind::Single && self.playing()
+    }
+
+    /// Снимок мира для списка. Пишется в стороне; не вышел — остаётся прежний, выходу это не мешает
+    pub fn picture(&mut self, shot: Result<Picture, String>) {
+        let dir = match &self.last {
+            Some(Last::World { id, .. }) => worlds::paths(&self.worlds, id).map(|p| p.0),
+            _ => None,
+        };
+        match (shot, dir) {
+            (Ok(p), Some(dir)) => {
+                let written = self.written.clone();
+                self.closing.push(thread::spawn(move || {
+                    if let Err(e) = save_picture(&dir, &p) {
+                        log::warn!("Картинка мира не записалась, осталась прежняя: {e}");
+                    }
+                    written.fetch_add(1, Ordering::Relaxed);
+                }));
+            }
+            (Err(e), _) => log::warn!("Снимок мира не вышел, остался прежний: {e}"),
+            (_, None) => {}
+        }
+        if self.parting {
+            self.part();
+        }
+    }
+
+    /// Окно закрывают. Нет — если с хозяином мира выйдут гости: сначала спросим. Закрыли ещё раз — значит, да
+    pub fn may_quit(&mut self) -> bool {
+        let Some(s) = self.session.as_mut().filter(|_| self.lan.is_some()) else { return true };
+        let guests: Vec<&str> = s.players.iter().filter(|p| p.id != s.id).map(|p| p.nick.as_str()).collect();
+        if guests.is_empty() || self.open && self.menu.asks_to_quit() {
+            return true;
+        }
+        self.menu.ask_leave(&guests.join(", "), Order::Quit);
+        s.pause();
+        self.open = true;
+        false
+    }
+
     fn after_game(&mut self) {
         let Some(end) = self.session.as_mut().and_then(|s| s.ended.take()) else { return };
         self.session = None;
+        (self.lan, self.opening, self.parting) = (None, 0, false);
         self.open = true;
-        self.menu.lan_note.clear();
+        self.menu.opened("");
         self.binds.forget();
         let message = end.message;
         match self.kind {
@@ -644,17 +725,10 @@ impl Shell {
                     None => self.menu.show(Page::Main),
                 }
             }
-            Kind::Host => {
-                self.menu.show(Page::Hosting);
-                if let Some(m) = message {
-                    self.failure.clone_from(&m);
-                    self.menu.host_message = m;
-                }
-            }
             Kind::Remote => match message {
                 Some(m) if end.retry => self.fail(&m, Page::Main, Some("Переподключиться")),
                 Some(m) => self.fail(&m, Page::Connect, None),
-                None => self.menu.show_connect(),
+                None => self.menu.show(Page::Main),
             },
         }
     }
@@ -662,53 +736,54 @@ impl Shell {
     fn retry(&mut self) {
         match self.last.clone() {
             Some(Last::World { id, name }) => self.play(&id, &name, false),
-            Some(Last::Host { world, port }) => self.start_host(&world, port),
             Some(Last::Remote(a)) => self.connect(a),
             None => self.menu.show(Page::Main),
         }
     }
 
+    /// Открыть свой мир для друзей, не выходя из него. Порт — обычный, а занят — любой свободный
     fn open_lan(&mut self) {
-        let Some(Last::World { name, .. }) = &self.last else { return };
-        let open = Open { host: self.host, port: 0, name: Some(name.clone()) };
-        let Some(server) = &mut self.server else { return };
-        match server.open_lan(open) {
+        let usual = self.memory.settings.port;
+        let open = |port| Open { host: self.host, port, name: Some(self.world.clone()) };
+        let Some(server) = &mut self.server else { return self.menu.opened("Мир не запущен.") };
+        let port = server.open_lan(open(usual)).or_else(|why| {
+            log::warn!("порт {usual}: {why}");
+            server.open_lan(open(0))
+        });
+        match port {
             Ok(port) => {
-                let places: Vec<String> = lan::addresses()
-                    .iter()
-                    .map(|a| {
-                        let kind = if a.kind == "локальная сеть" { String::new() } else { format!("{}: ", a.kind) };
-                        format!("{kind}{}:{port}", a.address)
-                    })
-                    .collect();
-                let text = if places.is_empty() {
-                    format!("Порт {port} открыт. Подключите компьютер к локальной сети.")
-                } else {
-                    format!("Мир открыт до выхода в меню. {}", places.join(" · "))
-                };
+                log::info!("мир открыт для сети, порт {port}");
+                self.lan = Some(Lan { port, addresses: lan::addresses() });
+                self.menu.opened("");
                 if let Some(s) = &mut self.session {
                     s.opened();
-                    s.say(text.clone());
+                    s.say("Мир открыт для сети. Адрес для друзей — в паузе, «Управление сервером».");
                 }
-                self.menu.lan_note = text;
             }
-            Err(e) => self.menu.lan_note = e,
+            Err(why) => {
+                log::error!("мир не открылся для сети: {why}");
+                self.menu.opened(&format!("Не получилось: {why}"));
+            }
+        }
+    }
+
+    /// Закрыть доступ и играть дальше одному
+    fn close_lan(&mut self) {
+        if self.lan.take().is_none() {
+            return;
+        }
+        if let Some(server) = &mut self.server {
+            self.closing.extend(server.close_lan());
+        }
+        if let Some(s) = &mut self.session {
+            s.closed();
+            s.say("Доступ по сети закрыт: ты снова один в этом мире.");
         }
     }
 
     fn obey(&mut self, order: Order) {
         match order {
             Order::Play { world, name, fresh } => self.play(&world, &name, fresh),
-            Order::Host { world, port } => self.start_host(&world, port),
-            Order::EnterHost => {
-                self.say("Подключение к своему серверу…", Page::Hosting);
-                self.enter(Kind::Host, "этот компьютер".into(), false);
-            }
-            Order::StopHost => {
-                self.stop_server();
-                (self.hosting, self.crashed) = (None, false);
-                self.menu.show(Page::Main);
-            }
             Order::Connect(a) => self.connect(a),
             Order::Cancel => {
                 self.entering = None;
@@ -724,9 +799,7 @@ impl Shell {
                         }));
                     }
                 }
-                if self.kind != Kind::Host {
-                    self.stop_server();
-                }
+                self.stop_server();
             }
             Order::Retry => self.retry(),
             Order::Bench => self.start_bench(),
@@ -741,7 +814,9 @@ impl Shell {
                 }
             }
             Order::Leave => self.leave(),
-            Order::OpenLan => self.open_lan(),
+            Order::OpenLan => self.opening = 2,
+            Order::CloseLan => self.close_lan(),
+            Order::Copy(text) => self.asks.push(Ask::Copy(text)),
             Order::Kick(nick) => {
                 if let Some(s) = &self.session {
                     s.kick(&nick);
@@ -772,14 +847,17 @@ impl Shell {
                 None => self.entering = Some(e),
                 Some(News::Welcome { welcome, .. }) => self.begin_session(*welcome, e),
                 Some(News::Refused(r)) => {
-                    let back = if e.kind == Kind::Remote { Page::Connect } else { Page::Main };
-                    if e.kind != Kind::Host {
-                        self.stop_server();
-                    }
+                    let back = if e.kind == Kind::Remote { Page::Connect } else { self.menu.origin() };
+                    self.stop_server();
                     self.fail(&r.message, back, None);
                 }
                 Some(_) => self.entering = Some(e),
             }
+        }
+        match self.naming.as_ref().map(Receiver::try_recv) {
+            Some(Ok(name)) if self.kind == Kind::Remote => (self.world, self.naming) = (name, None),
+            Some(Err(TryRecvError::Empty)) | None => {}
+            Some(_) => self.naming = None,
         }
         let notices: Vec<Notice> = self.server.as_ref().map(|s| s.notices.try_iter().collect()).unwrap_or_default();
         for n in notices {
@@ -793,33 +871,20 @@ impl Shell {
             log::warn!("[мир] {w}");
         }
         if !warnings.is_empty() {
-            self.banner = Some(Banner { text: warnings.join(" "), restart: false, log: false });
+            self.banner = Some(Banner { text: warnings.join(" "), log: false });
         }
-        self.notes = warnings.clone();
+        self.notes = warnings;
         self.server = Some(server);
-        match &last {
-            Last::Host { port, .. } => {
-                self.hosting = Some(Hosting { port: *port, addresses: lan::addresses(), warnings });
-                self.crashed = false;
-                self.menu.host_message.clear();
-                if self.session.is_none() {
-                    self.open = true;
-                    self.menu.show(Page::Hosting);
-                }
-            }
-            Last::World { name, .. } => self.enter(self.kind, name.clone(), wake),
-            Last::Remote(_) => {}
+        if let Last::World { name, .. } = &last {
+            self.world.clone_from(name);
+            self.enter(self.kind, name.clone(), wake);
         }
         self.last = Some(last);
     }
 
     fn not_started(&mut self, why: &str) {
         self.bench = None;
-        if self.kind == Kind::Host {
-            self.fail(&format!("Сервер не запустился: {why}"), Page::Create, None);
-        } else {
-            self.fail(&format!("Не удалось запустить мир: {why}"), Page::Main, None);
-        }
+        self.fail(&format!("Не удалось запустить мир: {why}"), self.menu.origin(), None);
     }
 
     fn hear(&mut self, n: Notice) {
@@ -827,7 +892,7 @@ impl Shell {
             Notice::Saved(_) => {}
             Notice::SaveFailed(text) => {
                 log::error!("[мир] {text}");
-                self.banner = Some(Banner { text: text.clone(), restart: false, log: false });
+                self.banner = Some(Banner { text: text.clone(), log: false });
                 self.save_trouble = Some(text.clone());
                 if let Some(s) = &mut self.session {
                     s.say(text);
@@ -843,15 +908,7 @@ impl Shell {
             }
             Notice::Crashed(text, _) => {
                 log::error!("[мир] {text}");
-                if self.kind == Kind::Host || self.hosting.is_some() {
-                    self.crashed = true;
-                    self.failure.clone_from(&text);
-                    self.banner = Some(Banner { text: text.clone(), restart: true, log: true });
-                    self.menu.host_message.clone_from(&text);
-                    if let Some(s) = &mut self.session {
-                        s.say(format!("{text} Друзья подключатся заново сами, когда сервер снова запустится."));
-                    }
-                } else if let Some(s) = &mut self.session {
+                if let Some(s) = &mut self.session {
                     s.ended = Some(crate::session::End { message: Some(text), retry: false, restart: true });
                 }
             }
@@ -898,6 +955,20 @@ impl Shell {
             self.ui.end();
             return Vec::new();
         }
+        // Прошлый кадр просил снимок мира, а окно его не сделало — уходим без него
+        if self.parting {
+            self.part();
+        }
+        if self.opening > 0 {
+            self.opening -= 1;
+            if self.opening == 0 {
+                self.open_lan();
+            }
+        }
+        let written = self.written.load(Ordering::Relaxed);
+        if std::mem::replace(&mut self.noticed, written) != written {
+            self.menu.worlds_changed();
+        }
         self.listen();
         self.look_for_games();
         self.binds.tick(dt);
@@ -933,23 +1004,27 @@ impl Shell {
         std::mem::take(&mut self.asks)
     }
 
-    fn draw(&mut self, now: f64, size: (u32, u32), scale: f32) {
-        // Пауза — экран меню поверх игры
+    /// Пауза — экран меню поверх игры: он открывается и закрывается вслед за ней
+    fn follow_pause(&mut self) -> bool {
         let paused = self.session.as_ref().is_some_and(|s| s.paused);
         if paused && !self.open {
             self.open = true;
             self.menu.show(Page::Pause);
-        } else if !paused && self.open && self.menu.page == Page::Pause {
+        } else if !paused && self.open && self.session.is_some() && self.menu.over_game() {
             self.open = false;
         }
+        paused
+    }
+
+    fn draw(&mut self, now: f64, size: (u32, u32), scale: f32) {
+        let paused = self.follow_pause();
         let events = std::mem::take(&mut self.events);
         self.events = Events { at: events.at, held: events.held, shift: events.shift, ctrl: events.ctrl, ..Events::default() };
         self.ui.begin(size, scale, now, events);
-        let covers = self.open && self.menu.page != Page::Pause;
-        if !covers && let Some(s) = &mut self.session {
-            if self.open {
-                self.ui.deafen();
-            }
+        // Под меню и паузой ничего своего у игры на экране нет
+        if !self.open
+            && let Some(s) = &mut self.session
+        {
             let covered = s.window.is_some();
             self.hud.fps = self.meter.fps;
             self.hud.map =
@@ -998,22 +1073,16 @@ impl Shell {
         if self.open {
             self.ui.above();
             let game = self.session.as_ref().map(|s| Game {
-                local: s.local,
-                host: s.host,
-                single: self.kind == Kind::Single,
-                can_open: self.kind == Kind::Single && s.local,
+                world: &self.world,
+                creative: s.creative,
+                mine: self.kind == Kind::Single,
+                lan: self.lan.as_ref(),
                 players: s.players.iter().filter(|p| p.id != s.id).collect(),
                 difficulty: s.difficulty,
                 graphics: self.graphics.describe(),
             });
-            let mut desk = Desk {
-                memory: &mut self.memory,
-                binds: &mut self.binds,
-                game,
-                hosting: self.hosting.as_ref(),
-                found: self.found.as_deref(),
-                cards: &self.cards,
-            };
+            let mut desk =
+                Desk { memory: &mut self.memory, binds: &mut self.binds, game, found: self.found.as_deref(), cards: &self.cards };
             orders = self.menu.draw(&mut self.ui, &mut desk);
         }
         self.show_banner();
@@ -1037,10 +1106,9 @@ impl Shell {
         let f = crate::ui::Font { line: 1.4, ..font(14.0, 600, rgb(0xff_ffff), &[]) };
         let small = font(13.0, 700, rgb(0xff_ffff), &[]);
         let mut buttons = Vec::new();
-        for (on, name) in [(b.restart, "Запустить снова"), (b.log, "Скопировать лог")] {
-            if on {
-                buttons.push((name, ui.measure(name, &small, None)[0] + 24.0));
-            }
+        if b.log {
+            let name = "Скопировать лог";
+            buttons.push((name, ui.measure(name, &small, None)[0] + 24.0));
         }
         let side: f32 = buttons.iter().map(|b| b.1 + 10.0).sum::<f32>() + 38.0;
         let most = (ui.size[0] - 32.0).min(640.0) - 30.0;
@@ -1052,14 +1120,12 @@ impl Shell {
         ui.rect([x, y, w, h], &crate::ui::Look::fill(rgb(0x75_483b)).edge(2.0, rgb(0x35_271f)));
         ui.block([x + 16.0, y + 12.0], &b.text, &f, most - side);
         let mut at = x + 16.0 + size[0] + 10.0;
-        let mut hit = None;
+        let mut hit = false;
         for (name, bw) in buttons {
             let area = [at, y + 12.0, bw, 28.0];
             ui.rect(area, &crate::ui::Look::fill(rgb(0x4e_7650)).edge(2.0, rgb(0x26_3a2b)));
             ui.label(area, name, &small, crate::ui::To::Middle);
-            if ui.touch(crate::ui::id(("плашка", name)), area, false).click {
-                hit = Some(name);
-            }
+            hit |= ui.touch(crate::ui::id(("плашка", name)), area, false).click;
             at += bw + 10.0;
         }
         let area = [at, y + 12.0, 28.0, 28.0];
@@ -1068,13 +1134,8 @@ impl Shell {
         if ui.touch(crate::ui::id("плашка ×"), area, false).click {
             self.banner = None;
         }
-        match hit {
-            Some("Запустить снова") => {
-                self.banner = None;
-                self.retry();
-            }
-            Some(_) => self.asks.push(Ask::CopyLog(self.failure.clone())),
-            None => {}
+        if hit {
+            self.asks.push(Ask::CopyLog(self.failure.clone()));
         }
     }
 
@@ -1133,7 +1194,7 @@ impl Shell {
     /// Прошлый запуск упал: сказать об этом в меню и дать скопировать лог
     pub fn mourn(&mut self) {
         let text = "В прошлый раз игра закрылась из-за сбоя. Если это повторяется, отправьте лог.".into();
-        self.banner = Some(Banner { text, restart: false, log: true });
+        self.banner = Some(Banner { text, log: true });
     }
 
     pub fn bench_text(&self) -> &str {
@@ -1189,6 +1250,27 @@ fn debug_text(s: &Session, m: &Meter, graphics: &str) -> String {
         m.calls,
         m.triangles
     )
+}
+
+/// Как называется мир по этому адресу. Не ответит — останется адрес
+fn ask_name(a: &Address) -> Option<Receiver<String>> {
+    let (ip, port) = (a.host.parse::<Ipv4Addr>().ok()?, a.port);
+    let (tell, wait) = channel();
+    thread::spawn(move || {
+        let games = lan::find(lan::WAIT, lan::PORT, &[ip]).unwrap_or_default();
+        if let Some(g) = games.into_iter().find(|g| g.port == port) {
+            let _ = tell.send(g.name);
+        }
+    });
+    Some(wait)
+}
+
+fn save_picture(dir: &Path, shot: &Picture) -> Result<(), String> {
+    let small = preview::cover(shot, preview::SIZE[0], preview::SIZE[1]);
+    let data = preview::write_png(&small).ok_or("не сжалась")?;
+    let file = SafeFile::new(dir.join(worlds::PREVIEW), safe_file::Options { backups: 0, ..safe_file::Options::default() });
+    let ticket = file.ticket();
+    file.write(&data, ticket).map(drop).map_err(|e| e.to_string())
 }
 
 fn open_world(root: &Path, id: &str, local: bool) -> Started {

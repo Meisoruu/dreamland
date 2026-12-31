@@ -431,6 +431,11 @@ fn list_of_worlds() {
     assert_eq!(order().len(), 2);
     assert_eq!(count(&root.join(".trash"), &a.id), 1);
     assert!(worlds::delete(&root, &a.id).is_err());
+    // Картинка мира: старый мир живёт без неё, а в размер сохранения она не входит
+    let bare = worlds::info(&root, &b.id).unwrap();
+    fs::write(root.join(&b.id).join(worlds::PREVIEW), [0; 5000]).unwrap();
+    let shot = worlds::info(&root, &b.id).unwrap();
+    assert!(bare.preview == 0.0 && shot.preview > 0.0 && shot.size == bare.size);
 
     // Миры прежних версий
     fs::create_dir(root.join("single")).unwrap();

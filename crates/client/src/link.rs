@@ -32,7 +32,7 @@ const PONG_WAIT: Duration = Duration::from_secs(8);
 const LATE: Duration = Duration::from_secs(4);
 const FIRST_WAIT: Duration = Duration::from_secs(7);
 const AGAIN_WAIT: Duration = Duration::from_secs(6);
-const HINT: &str = "Проверьте адрес, порт и подключение к общей локальной сети.";
+const HINT: &str = "Проверь адрес, порт и подключение к общей локальной сети.";
 
 /// Почему не пустили: код для игры и готовые слова для человека
 #[derive(Clone, PartialEq, Eq, Debug)]

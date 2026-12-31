@@ -2,6 +2,7 @@
 
 pub mod bench;
 pub mod binds;
+pub mod board;
 pub mod camera;
 pub mod cave;
 pub mod chat;
@@ -16,6 +17,7 @@ pub mod field;
 pub mod figure;
 pub mod flask;
 pub mod forms;
+pub mod front;
 pub mod gauge;
 pub mod graphics;
 pub mod hand;

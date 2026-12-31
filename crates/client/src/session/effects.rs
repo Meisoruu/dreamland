@@ -139,7 +139,7 @@ impl Session {
         let gain = gain * (1.0 - far / near).max(0.0) * if self.indoor && far > 4.0 { 0.36 } else { 1.0 };
         if let Some(name) = name.filter(|_| gain > 0.0) {
             let side = self.side(at);
-            self.cues.push(Cue::Sound(name, gain, side));
+            self.cues.push(Cue::World(name, gain, side));
         }
     }
 
@@ -154,7 +154,7 @@ impl Session {
                     if let Some(name) = foe(kind, event).filter(|_| gain > 0.01) {
                         // Сторона — просто вправо от взгляда, без смягчения
                         let side = self.side(at) / 0.86 * far.max(1.0) / far.max(1e-6);
-                        self.cues.push(Cue::Sound(name, gain, side));
+                        self.cues.push(Cue::World(name, gain, side));
                     }
                 }
             }

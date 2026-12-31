@@ -227,11 +227,14 @@ fn check(name: &str) {
     let short = std::env::var("TALK").is_ok();
     let run = common::json(&format!("{}talk-{name}.json.gz", if short { "../target/" } else { "" }));
     // Записано на сообщениях 30; в 31 добавились только алмазы, а здесь
-    // «diamond» был выдуманным предметом
+    // «diamond» был выдуманным предметом. Отказы с тех пор на «ты»
     let now = run
         .to_string()
         .replace("\"v\":30,", "\"v\":34,")
         .replace("у сервера 30", "у сервера 34")
+        .replace(", у вас ", ", у тебя ")
+        .replace("Скачайте одинаковую версию.", "Нужна одинаковая версия.")
+        .replace("Хост выгнал вас с сервера.", "Хозяин исключил тебя из мира.")
         .replace("\"id\":\"diamond\"", "\"id\":\"нет такого\"");
     let run: Value = serde_json::from_str(&now).expect("разговор");
     assert!(replay(&run), "ответы разошлись");

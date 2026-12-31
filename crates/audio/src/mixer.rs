@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
 use crate::bank::{Bank, Song};
+use crate::jukebox::Jukebox;
 use crate::palette;
 
 /// Больше голосов сразу не звучит: обвал не перегрузит
@@ -22,6 +23,8 @@ const EASE: f64 = 0.02;
 pub enum Cmd {
     /// Имя, громкость и сторона −1…1
     Play(&'static str, f64, f64),
+    /// Звук самого меню: слышен и на паузе, пещера его не меняет
+    Menu(&'static str, f64),
     /// Меч крутится столько секунд
     Spin(f64),
     StopSpin,
@@ -29,8 +32,12 @@ pub enum Cmd {
     StopRing,
     Song(Arc<Song>),
     StopSong,
+    /// Главное меню на экране: музыка сама держит паузы. Нет — плавно стихает
+    Theme(bool),
     /// Громкость из настроек, 0…1
     Volume(f64),
+    /// Громкость музыки и вертушки меча из настроек, 0…1
+    Parts(f64, f64),
     /// Насколько глубоко под землёй и насколько просторно
     Cave(f64, f64),
     /// Пауза в своём мире: всё замирает на месте
@@ -66,6 +73,7 @@ struct Voice {
     /// Второй взмах вертушки: голос на двоих один
     spare: bool,
     spin: bool,
+    menu: bool,
     /// Вертушку оборвали: осталось отсчётов, громкость тает
     cut: Option<u32>,
     echo: Option<Box<Echo>>,
@@ -177,11 +185,16 @@ pub struct Mixer {
     voices: Vec<Voice>,
     ring: Option<Ring>,
     song: Option<(Arc<Song>, usize)>,
+    jukebox: Jukebox,
     hush: bool,
     volume: f64,
     /// Громкость сейчас и куда едет
     gain: f64,
     goal: f64,
+    /// Музыка: громкость сейчас и куда едет
+    song_gain: f64,
+    song_goal: f64,
+    spin_gain: f64,
     cave: f64,
     room: f64,
     /// Отсчётов сыграно
@@ -206,10 +219,14 @@ impl Mixer {
             voices: Vec::with_capacity(32),
             ring: None,
             song: None,
+            jukebox: Jukebox::default(),
             hush: false,
             volume,
             gain,
             goal: gain,
+            song_gain: 1.0,
+            song_goal: 1.0,
+            spin_gain: 1.0,
             cave: 0.0,
             room: 0.0,
             now: 0,
@@ -258,6 +275,14 @@ impl Mixer {
     fn obey(&mut self, cmd: Cmd) {
         match cmd {
             Cmd::Play(name, gain, side) => self.play(name, gain, side),
+            Cmd::Menu(name, gain) => {
+                let (hush, cave) = (std::mem::take(&mut self.hush), std::mem::take(&mut self.cave));
+                let before = self.voices.len();
+                self.play(name, gain, 0.0);
+                self.voices[before..].iter_mut().for_each(|v| v.menu = true);
+                (self.hush, self.cave) = (hush, cave);
+            }
+            Cmd::Parts(song, player) => (self.song_goal, self.spin_gain) = (loudness(song), loudness(player)),
             Cmd::Spin(seconds) => self.spin(seconds),
             Cmd::StopSpin => {
                 let cut = f64::from(self.rate) * 0.03;
@@ -272,6 +297,7 @@ impl Mixer {
             Cmd::StopRing => self.ring = None,
             Cmd::Song(song) => self.song = (self.volume > 0.0).then_some((song, 0)),
             Cmd::StopSong => self.song = None,
+            Cmd::Theme(on) => self.jukebox.turn(on),
             Cmd::Volume(v) => (self.volume, self.goal) = (v, loudness(v)),
             Cmd::Cave(cave, room) => (self.cave, self.room) = (cave, room),
             Cmd::Hush(on) => self.hush = on,
@@ -330,6 +356,7 @@ impl Mixer {
             weather,
             spare: false,
             spin: false,
+            menu: false,
             cut: None,
             echo,
         };
@@ -351,12 +378,13 @@ impl Mixer {
                 end,
                 rate,
                 wait,
-                gain: 1.0,
+                gain: self.spin_gain as f32,
                 side,
                 age: 0,
                 weather: false,
                 spare,
                 spin: true,
+                menu: false,
                 cut: None,
                 echo: None,
             });
@@ -369,32 +397,42 @@ impl Mixer {
             self.obey(cmd);
         }
         out.fill([0.0; 2]);
-        if self.hush {
-            return;
-        }
+        // На паузе мир замер, звучит только меню
+        let hush = self.hush;
         if let Some(bank) = &self.bank {
-            for v in &mut self.voices {
+            for v in self.voices.iter_mut().filter(|v| v.menu || !hush) {
                 voice(v, &bank.data, f64::from(self.rate), out);
             }
             self.voices.retain(|v| !v.over() || v.echo.as_ref().is_some_and(|e| e.tail > 0));
         }
-        if let Some((song, at)) = self.song.as_mut().filter(|s| s.0.rate == self.rate) {
-            let [left, right] = song.sides.each_ref().map(|s| s.get(*at..).unwrap_or_default());
-            for (o, (l, r)) in out.iter_mut().zip(left.iter().zip(right)) {
-                *o = [o[0] + l, o[1] + r];
-            }
+        let ease = 1.0 - (-1.0 / (f64::from(self.rate) * EASE)).exp();
+        self.jukebox.prepare(&mut self.dice);
+        // Песня мира ждёт, пока музыка меню дозатихнет
+        let waits = hush || self.jukebox.sounding();
+        let song = self.song.as_mut().filter(|s| s.0.rate == self.rate && !waits);
+        let [left, right] = match &song {
+            Some((song, at)) => song.sides.each_ref().map(|s| s.get(*at..).unwrap_or_default()),
+            None => [&[][..]; 2],
+        };
+        for (i, o) in out.iter_mut().enumerate() {
+            self.song_gain += (self.song_goal - self.song_gain) * ease;
+            let gain = self.song_gain as f32;
+            let [l, r] = self.jukebox.next(self.rate as f32, &mut self.dice);
+            let side = |s: &[f32]| s.get(i).copied().unwrap_or_default();
+            *o = [o[0] + (l + side(left)) * gain, o[1] + (r + side(right)) * gain];
+        }
+        if let Some((song, at)) = song {
             *at += out.len();
             if *at >= song.sides[0].len() {
                 self.song = None;
             }
         }
         let rate = f64::from(self.rate);
-        let ease = 1.0 - (-1.0 / (rate * EASE)).exp();
         for (i, o) in out.iter_mut().enumerate() {
             self.gain += (self.goal - self.gain) * ease;
             let gain = self.gain as f32;
             *o = o.map(|v| v * gain);
-            if let Some(r) = &mut self.ring {
+            if let Some(r) = self.ring.as_mut().filter(|_| !hush) {
                 let t = r.t as f64 / rate;
                 if t >= r.seconds {
                     self.ring = None;
@@ -492,6 +530,63 @@ mod tests {
             }
         }
         bytes.as_chunks().0.iter().map(|&b| f64::from(i16::from_le_bytes(b)) / 32767.0).collect()
+    }
+
+    /// Музыку убавляет свой ползунок, а ветер меню слышен и на паузе
+    #[test]
+    fn parts_and_menu() {
+        let loud = |cmds: Vec<Cmd>| {
+            let (mut m, orders) = mixer(48000, 1.0);
+            cmds.into_iter().for_each(|c| orders.send(c).unwrap());
+            let mut out = vec![[0.0; 2]; 48000];
+            m.fill_block(&mut out);
+            power(&out[4800..].iter().map(|o| f64::from(o[0])).collect::<Vec<_>>())
+        };
+        let song = || Cmd::Song(Arc::new(Music::load("start").unwrap().at(48000)));
+        let (full, half) = (loud(vec![song()]), loud(vec![Cmd::Parts(0.5, 1.0), song()]));
+        assert!((half / full - 0.25).abs() < 0.03, "{half} {full}");
+        assert!(loud(vec![Cmd::Parts(0.0, 1.0), song()]) < full * 0.01);
+        assert_eq!(loud(vec![Cmd::Hush(true), Cmd::Play("wind", 1.0, 0.0)]), 0.0);
+        assert!(loud(vec![Cmd::Hush(true), Cmd::Menu("panel", 1.0)]) > 0.005);
+    }
+
+    /// Музыка меню средней громкости, слушается ползунка и стихает, а песня мира вступает только после неё
+    #[test]
+    fn the_theme_plays_and_stops() {
+        for rate in [48000, 44100] {
+            let (mut m, orders) = mixer(rate, 0.7);
+            orders.send(Cmd::Theme(true)).unwrap();
+            let second = |m: &mut Mixer| {
+                let mut all = Vec::new();
+                for _ in 0..100 {
+                    let mut out = vec![[0.0; 2]; rate as usize / 100];
+                    m.fill_block(&mut out);
+                    all.extend(out.iter().map(|o| f64::from(o[0])));
+                }
+                power(&all)
+            };
+            let loud: Vec<f64> = (0..120).map(|_| second(&mut m)).collect();
+            assert!(loud[..10].iter().all(|&v| v == 0.0), "первые десять секунд — тишина");
+            let mean = power(&loud[10..]);
+            println!(
+                "{rate}: {:.1} дБ, самая громкая секунда {:.1} дБ",
+                20.0 * mean.log10(),
+                20.0 * loud.iter().copied().fold(0.0, f64::max).log10()
+            );
+            assert!((0.01..0.06).contains(&mean), "{mean}");
+            orders.send(Cmd::Parts(0.0, 1.0)).unwrap();
+            second(&mut m);
+            assert!(second(&mut m) < 1e-6);
+            orders.send(Cmd::Parts(1.0, 1.0)).unwrap();
+            orders.send(Cmd::Theme(false)).unwrap();
+            orders.send(Cmd::Song(Arc::new(Music::load("start").unwrap().at(rate)))).unwrap();
+            second(&mut m);
+            second(&mut m);
+            assert!(m.jukebox.sounding() && m.song.as_ref().is_some_and(|s| s.1 == 0), "песни наложились");
+            second(&mut m);
+            second(&mut m);
+            assert!(!m.jukebox.sounding() && m.song.as_ref().is_some_and(|s| s.1 > 0));
+        }
     }
 
     /// Те же действия в прежней игре дали те же отсчёты

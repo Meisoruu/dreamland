@@ -4,7 +4,7 @@ members = ["crates/core", "crates/art", "crates/audio", "crates/server", "crates
 exclude = ["vendor"]
 
 [workspace.package]
-version = "2.4.0"
+version = "2.5.0"
 edition = "2024"
 rust-version = "1.101"
 license = "MIT"
@@ -29,6 +29,7 @@ log = "0.4"
 pollster = "1"
 nanomp3 = "0.2"
 png = "0.18"
+zune-jpeg = { version = "0.5", default-features = false, features = ["std"] }
 # Версии wgpu и winit меняем отдельным шагом. DirectX 12 добавляет render, X11 и Wayland — app: каждый для своей системы
 wgpu = { version = "=31.0.1", default-features = false, features = ["std", "vulkan", "wgsl"] }
 winit = { version = "=0.30.13", default-features = false, features = ["rwh_06"] }

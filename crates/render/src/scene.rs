@@ -586,7 +586,7 @@ impl Renderer {
         self.sheet.draw(pass, &p.paper, from..quads, stats);
     }
 
-    /// Нарисовать кадр в память и вернуть точки RGBA — без окна
+    /// Нарисовать кадр в память и вернуть точки RGBA
     pub fn picture(&mut self, gpu: &Gpu, (width, height): (u32, u32), frame: &mut Frame) -> Result<Vec<u8>, String> {
         let row = (width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         let extent = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
@@ -597,7 +597,7 @@ impl Renderer {
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                format: PICTURE,
+                format: self.screen, // под него собраны конвейеры
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
                 view_formats: &[],
                 texture_binding_view_dimension: None,
@@ -622,7 +622,11 @@ impl Renderer {
         buffer.map_async(wgpu::MapMode::Read, .., |_| {});
         gpu.device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| e.to_string())?;
         let view = buffer.get_mapped_range(..).map_err(|e| e.to_string())?;
-        Ok(view.chunks_exact(row as usize).flat_map(|line| &line[..width as usize * 4]).copied().collect())
+        let mut dots: Vec<u8> = view.chunks_exact(row as usize).flat_map(|line| &line[..width as usize * 4]).copied().collect();
+        if self.screen == wgpu::TextureFormat::Bgra8Unorm {
+            dots.as_chunks_mut::<4>().0.iter_mut().for_each(|c| c.swap(0, 2));
+        }
+        Ok(dots)
     }
 }
 

@@ -46,6 +46,7 @@ pub enum Event {
     Saved(Saved),
     SaveNow(Sender<bool>),
     OpenLan(Sender<bool>),
+    CloseLan,
     /// Сколько миллисекунд занял каждый шаг с прошлого вопроса
     Steps(Sender<Vec<f32>>),
     Stop(Sender<bool>),
@@ -258,6 +259,13 @@ impl Server {
         self.serve(listener, open)
     }
 
+    /// Закрыть доступ, не останавливая мир: гости выходят, хозяин остаётся один. Прощание с ними идёт в стороне
+    pub fn close_lan(&mut self) -> Option<JoinHandle<()>> {
+        let net = self.net.take()?;
+        let _ = self.events.send(Event::CloseLan);
+        thread::Builder::new().name("прощание".into()).spawn(move || net.stop()).ok()
+    }
+
     fn serve(&mut self, listener: std::net::TcpListener, open: Open) -> Result<u16, String> {
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
         let card = open.name.map(|name| (open.host, lan::Card { name, port, players: self.players.clone() }));
@@ -431,6 +439,7 @@ impl Host {
             Event::OpenLan(done) => {
                 let _ = done.send(game.open_lan(real));
             }
+            Event::CloseLan => game.close_lan(real),
             Event::Steps(tell) => {
                 let _ = tell.send(std::mem::take(&mut self.steps));
             }

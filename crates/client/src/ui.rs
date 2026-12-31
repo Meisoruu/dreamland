@@ -21,7 +21,7 @@ pub type Area = [f32; 4];
 pub type Color = [u8; 4];
 
 /// Страниц картинок больше — начинаем заново
-const PAGES: u32 = 8;
+const PAGES: u32 = 12;
 
 pub const fn rgb(c: u32) -> Color {
     [(c >> 16) as u8, (c >> 8) as u8, c as u8, 255]
@@ -130,6 +130,47 @@ pub enum Key {
 /// Имя кнопки или поля
 pub type Id = u64;
 
+/// Как ходит выбор; каждое следующее — вдобавок к прежнему
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default)]
+pub enum Roam {
+    /// Только клавишей Tab
+    #[default]
+    Tab,
+    /// И стрелками
+    Arrows,
+    /// И виден всегда, а не только после клавиш
+    Seen,
+    /// И идёт за мышью
+    Mouse,
+}
+
+/// Вид полосы прокрутки
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Bar {
+    Thin,
+    /// Широкая и со стрелками
+    Wide,
+    /// Скруглённая, как на новых экранах; крупнее во столько раз
+    Soft(f32),
+}
+
+/// Куда можно перевести выбор
+#[derive(Clone, Copy, Debug)]
+struct Stop {
+    id: Id,
+    area: Area,
+    /// Прокрутки, в которых лежит, начиная с внутренней, и их видимые части
+    inside: [Option<(Id, Area)>; 2],
+}
+
+/// Что было выбрано и куда прокручено: экран открывается снова таким, каким его оставили
+#[derive(Clone, Debug, Default)]
+pub struct Kept {
+    pub focus: Option<Id>,
+    shown: bool,
+    scrolls: HashMap<Id, f32>,
+}
+
 pub fn id(name: impl Hash) -> Id {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     name.hash(&mut h);
@@ -160,6 +201,12 @@ pub struct Ui {
     /// С от запуска
     pub now: f64,
     pub dt: f64,
+    /// Который кадр
+    pub frame: u64,
+    /// Панель выезжает справа: насколько она ещё за краем (0…1) и видна. `None` — стоит посреди окна
+    pub aside: Option<(f32, f32)>,
+    /// Где панель в этом кадре
+    pub panel: Area,
     pub events: Events,
     clip: Vec<[f32; 4]>,
     alpha: Vec<f32>,
@@ -172,8 +219,17 @@ pub struct Ui {
     /// Что сейчас зажато и что выбрано
     pub held: Option<Id>,
     pub focus: Option<Id>,
-    /// Выбирать клавишей Tab: по порядку на экране
-    order: Vec<Id>,
+    /// Куда переводить выбор: по порядку на экране
+    order: Vec<Stop>,
+    roam: Roam,
+    /// Выбор перевели клавишей: показать, если он за краем прокрутки
+    chase: bool,
+    handed: Option<Id>,
+    /// Мышь сдвинули в этом кадре; только появилась в окне — ещё не сдвинули
+    pub moved: bool,
+    mouse: Option<[f32; 2]>,
+    /// Прокрутки, внутри которых рисуют, их видимые части и сколько тогда было обрезок
+    inside: Vec<(Id, Area, usize)>,
     /// Надписи кадра и где они — нужны только игре по записке
     pub said: Option<Vec<(String, Area)>>,
     scrolls: HashMap<Id, f32>,
@@ -204,6 +260,7 @@ struct List {
     lit: usize,
     font: Font,
     fill: Color,
+    round: f32,
     /// Хозяин списка ещё на экране
     alive: bool,
     fresh: bool,
@@ -260,6 +317,9 @@ impl Ui {
             size: [1280.0, 800.0],
             now: 0.0,
             dt: 0.0,
+            frame: 0,
+            aside: None,
+            panel: [0.0; 4],
             events: Events::default(),
             clip: Vec::new(),
             alpha: Vec::new(),
@@ -270,6 +330,12 @@ impl Ui {
             held: None,
             focus: None,
             order: Vec::new(),
+            roam: Roam::Tab,
+            chase: false,
+            handed: None,
+            moved: false,
+            mouse: None,
+            inside: Vec::new(),
             said: None,
             scrolls: HashMap::new(),
             grip: 0.0,
@@ -302,6 +368,11 @@ impl Ui {
         self.size = [width as f32 / scale, height as f32 / scale];
         self.dt = (now - self.now).clamp(0.0, 0.1);
         self.now = now;
+        self.frame += 1;
+        self.moved = self.mouse.zip(events.at).is_some_and(|(a, b)| a != b);
+        self.mouse = events.at;
+        self.roam = Roam::Tab;
+        self.inside.clear();
         self.events = events;
         self.clip = vec![[0.0, 0.0, width as f32, height as f32]];
         self.alpha = vec![1.0];
@@ -316,27 +387,111 @@ impl Ui {
         }
     }
 
-    /// Конец кадра: раскрытый список поверх всего, Tab переводит выбор, отпущенная кнопка забывается
+    /// Конец кадра: раскрытый список поверх всего, клавиши переводят выбор, отпущенная кнопка забывается
     pub fn end(&mut self) {
         self.show_list();
         if self.list.is_some() {
             // Пока список раскрыт, выбор не гуляет
-        } else if self.events.keys.contains(&Key::Tab) && !self.order.is_empty() {
-            let at = self.focus.and_then(|f| self.order.iter().position(|&o| o == f));
-            let n = self.order.len();
+        } else if let Some(next) = self.next_stop() {
+            self.choose(next);
+        } else if self.focus.is_some_and(|f| !self.order.iter().any(|s| s.id == f)) {
+            self.focus = None;
+        }
+        if let Some(id) = self.handed.take() {
+            self.focus = Some(id);
+        }
+        if std::mem::take(&mut self.chase) {
+            self.show_focus();
+        }
+        if !self.events.held[0] {
+            self.held = None;
+        }
+    }
+
+    // --- Выбор ---
+
+    /// Как ходит выбор в этом кадре
+    pub fn roam(&mut self, how: Roam) {
+        self.roam = how;
+    }
+
+    /// Выбор идёт за мышью: отдельной подсветки под ней не нужно
+    pub fn follows(&self) -> bool {
+        self.roam == Roam::Mouse
+    }
+
+    /// Перевести выбор клавишей: он виден
+    pub fn pick(&mut self, id: Id) {
+        (self.focus, self.focus_shown) = (Some(id), true);
+        self.blink = self.now;
+    }
+
+    /// Отдать выбор тому, что в этом кадре ещё закрыто окошком
+    pub fn hand(&mut self, id: Id) {
+        self.handed = Some(id);
+    }
+
+    /// То же, что [`Ui::pick`], а прокрутка сама идёт за выбором
+    pub fn choose(&mut self, id: Id) {
+        self.pick(id);
+        self.chase = true;
+    }
+
+    /// Мышь и клавиши сейчас не слышны
+    pub fn deaf(&self) -> bool {
+        self.deaf
+    }
+
+    pub fn keep(&self) -> Kept {
+        Kept { focus: self.focus, shown: self.focus_shown, scrolls: self.scrolls.clone() }
+    }
+
+    pub fn recall(&mut self, kept: &Kept) {
+        (self.focus, self.focus_shown) = (kept.focus, kept.shown);
+        self.scrolls.extend(&kept.scrolls);
+    }
+
+    /// Куда ведёт клавиша этого кадра
+    fn next_stop(&self) -> Option<Id> {
+        let (keys, n) = (&self.events.keys, self.order.len());
+        let at = self.focus.and_then(|f| self.order.iter().position(|s| s.id == f));
+        if n > 0 && keys.contains(&Key::Tab) {
             let next = match (at, self.events.shift) {
                 (None, false) => 0,
                 (None, true) => n - 1,
                 (Some(i), false) => (i + 1) % n,
                 (Some(i), true) => (i + n - 1) % n,
             };
-            self.focus = Some(self.order[next]);
-            self.blink = self.now;
-        } else if self.focus.is_some_and(|f| !self.order.contains(&f)) {
-            self.focus = None;
+            return Some(self.order[next].id);
         }
-        if !self.events.held[0] {
-            self.held = None;
+        let way = keys.iter().filter(|_| self.roam >= Roam::Arrows).find_map(|k| match k {
+            Key::Up => Some((1, -1.0)),
+            Key::Down => Some((1, 1.0)),
+            Key::Edit(Edit::Left) => Some((0, -1.0)),
+            Key::Edit(Edit::Right) => Some((0, 1.0)),
+            _ => None,
+        })?;
+        match at {
+            Some(at) => nearest(&self.order, at, way).map(|i| self.order[i].id),
+            None => self.order.first().map(|s| s.id),
+        }
+    }
+
+    /// Где стоит кнопка
+    #[cfg(test)]
+    pub fn place(&self, id: Id) -> Option<Area> {
+        self.order.iter().find(|s| s.id == id).map(|s| s.area)
+    }
+
+    /// Подвинуть прокрутку, чтобы выбранное было видно целиком
+    fn show_focus(&mut self) {
+        let Some(s) = self.focus.and_then(|f| self.order.iter().find(|s| s.id == f)) else { return };
+        let [_, mut top, _, tall] = s.area;
+        for (scroll, [_, y, _, h]) in s.inside.into_iter().flatten() {
+            let room = ((h - tall) / 2.0).clamp(0.0, 12.0);
+            let by = if top - room < y { top - room - y } else { (top + tall + room - y - h).max(0.0) };
+            *self.scrolls.entry(scroll).or_default() += by;
+            top -= by;
         }
     }
 
@@ -366,6 +521,25 @@ impl Ui {
         (self.list, self.picked, self.focus, self.held) = (None, None, None, None);
     }
 
+    /// Выбор и списки забыты, а прокрутка и высоты — ещё нет: экран уезжает
+    pub fn calm(&mut self) {
+        (self.list, self.picked, self.focus, self.held) = (None, None, None, None);
+    }
+
+    /// Экран уехал
+    pub fn forget_sizes(&mut self) {
+        self.heights.clear();
+        self.scrolls.clear();
+    }
+
+    /// Нарисовать, не слушая мышь и клавиши
+    pub fn mute<R>(&mut self, body: impl FnOnce(&mut Self) -> R) -> R {
+        let deaf = std::mem::replace(&mut self.deaf, true);
+        let out = body(self);
+        self.deaf = deaf;
+        out
+    }
+
     /// Раскрыт какой-то список: Esc закрывает его, а не экран
     pub fn list_shown(&self) -> bool {
         self.list.is_some()
@@ -375,8 +549,24 @@ impl Ui {
         self.list.as_ref().is_some_and(|l| l.id == id)
     }
 
-    /// Список выбора: щелчок раскрывает, стрелки меняют на месте. Возвращает новый номер
+    /// Список выбора: щелчок и Enter раскрывают. Там, где стрелки не переводят выбор, они меняют значение на месте.
+    /// Возвращает новый номер
     pub fn list(&mut self, id: Id, area: Area, rows: &[&str], at: usize, f: &Font, fill: Color) -> Option<usize> {
+        self.list_round(id, area, rows, at, f, fill, 0.0)
+    }
+
+    /// То же со скруглением раскрытого списка
+    #[expect(clippy::too_many_arguments)]
+    pub fn list_round(
+        &mut self,
+        id: Id,
+        area: Area,
+        rows: &[&str],
+        at: usize,
+        f: &Font,
+        fill: Color,
+        round: f32,
+    ) -> Option<usize> {
         if let Some(l) = self.list.as_mut().filter(|l| l.id == id) {
             (l.alive, l.area) = (true, area);
         }
@@ -388,13 +578,17 @@ impl Ui {
             self.picked = None;
             return Some(n);
         }
-        let press = (t.hover && self.events.down[0]) || (t.click && !self.events.up[0]);
-        if press && !was_open {
+        let key = t.click && !self.events.up[0];
+        if ((t.hover && self.events.down[0]) || key) && !was_open {
             let rows = rows.iter().map(|&r| r.to_owned()).collect();
-            self.list = Some(List { id, area, rows, at, lit: at, font: *f, fill, alive: true, fresh: true });
+            // Раскрыли клавишей — отпускать кнопку мыши некому, а сама клавиша своё дело сделала
+            self.list = Some(List { id, area, rows, at, lit: at, font: *f, fill, round, alive: true, fresh: !key });
+            if key {
+                self.events.keys.clear();
+            }
             return None;
         }
-        if self.focus == Some(id) && !self.deaf {
+        if self.focus == Some(id) && !self.deaf && self.roam < Roam::Arrows {
             let keys = &self.events.keys;
             let to = if keys.contains(&Key::Down) { (at + 1).min(rows.len() - 1) } else { at };
             let to = if keys.contains(&Key::Up) { to.saturating_sub(1) } else { to };
@@ -415,8 +609,8 @@ impl Ui {
         let below = y + h + tall <= self.size[1] - 4.0;
         let top = if below { y + h } else { (y - tall).max(4.0) };
         let area = [x, top, w, tall];
-        self.shadow(area, [0.0, 4.0], 10.0, rgba(0, 0.45), 0.0);
-        self.rect(area, &Look::fill(l.fill).edge(1.0, rgb(0xef_c77b)));
+        self.shadow(area, [0.0, 4.0], 10.0, rgba(0, 0.45), l.round);
+        self.rect(area, &Look::fill(l.fill).edge(1.0, rgb(0xff_da6d)).round(l.round));
         let mut done = None;
         for (i, text) in l.rows.iter().enumerate() {
             let line = [x + 1.0, top + 1.0 + i as f32 * row, w - 2.0, row];
@@ -427,7 +621,7 @@ impl Ui {
                 }
             }
             if i == l.lit {
-                self.fill(line, rgba(0xef_c77b, 0.3));
+                self.rect(line, &Look::fill(rgba(0xef_c77b, 0.3)).round((l.round - 1.0).max(0.0)));
             }
             self.label([x + 14.0, line[1], w - 28.0, row], text, &l.font, To::Left);
         }
@@ -450,6 +644,9 @@ impl Ui {
             l.fresh = l.fresh && !self.events.up[0];
             self.list = Some(l);
         }
+        if self.list.is_none() {
+            self.handed = self.focus; // выбор возвращается к полю, а не пропадает
+        }
     }
 
     /// Ползунок: новое значение, пока его тянут
@@ -462,15 +659,19 @@ impl Ui {
             to = lo + f64::from((mx - x - 12.0) / run) * (hi - lo);
         }
         if self.focus == Some(id) && !self.deaf {
-            for k in &self.events.keys {
+            let arrows = self.roam >= Roam::Arrows; // тогда вверх и вниз — к соседям
+            self.events.keys.retain(|k| {
                 match k {
-                    Key::Edit(Edit::Left) | Key::Down => to -= step,
-                    Key::Edit(Edit::Right) | Key::Up => to += step,
+                    Key::Edit(Edit::Left) => to -= step,
+                    Key::Edit(Edit::Right) => to += step,
+                    Key::Down if !arrows => to -= step,
+                    Key::Up if !arrows => to += step,
                     Key::Edit(Edit::Home) => to = lo,
                     Key::Edit(Edit::End) => to = hi,
-                    _ => {}
+                    _ => return true,
                 }
-            }
+                false
+            });
         }
         let steps = ((to - lo) / step).round();
         let to = ((lo + steps * step) * 1e9).round() / 1e9;
@@ -611,6 +812,15 @@ impl Ui {
         if self.clip.len() > 1 {
             self.clip.pop();
         }
+        let depth = self.clip.len();
+        self.inside.retain(|i| i.2 < depth);
+    }
+
+    /// Всё до `unclip` лежит в этой прокрутке: выбор клавишами её подвинет
+    pub fn within(&mut self, id: Id, area: Area) {
+        let depth = self.clip.len();
+        self.inside.retain(|i| i.2 < depth);
+        self.inside.push((id, area, depth));
     }
 
     pub fn fade(&mut self, alpha: f32) {
@@ -679,6 +889,16 @@ impl Ui {
         let mut q = self.picture_quad(spot, self.snap(area), 0.0);
         q.flags = if sharp { SHARP } else { 0 };
         self.push(q);
+    }
+
+    /// Кусок большой картинки, без выравнивания по точкам; видно только `seen`
+    pub fn tile(&mut self, spot: Spot, area: Area, [x, y, w, h]: Area) {
+        let s = self.scale;
+        let c = self.seen().0;
+        self.clip.push([(x * s).max(c[0]), (y * s).max(c[1]), ((x + w) * s).min(c[2]), ((y + h) * s).min(c[3])]);
+        let q = self.picture_quad(spot, area.map(|v| v * s), 0.0);
+        self.push(q);
+        self.unclip();
     }
 
     /// Повёрнутая картинка, градусы; с `tint` — её силуэт одним цветом
@@ -833,25 +1053,25 @@ impl Ui {
 
     /// Строка внутри прямоугольника, по середине высоты. Не влезает — обрезана многоточием
     pub fn label(&mut self, [x, y, w, h]: Area, text: &str, f: &Font, to: To) {
-        let mut size = self.measure(text, f, None);
-        let mut short;
-        let mut text = text;
-        if size[0] > w + 0.5 {
-            let mut end = text.len();
-            loop {
-                end = text[..end].char_indices().next_back().map_or(0, |c| c.0);
-                short = format!("{}…", text[..end].trim_end());
-                size = self.measure(&short, f, None);
-                if size[0] <= w || end == 0 {
-                    break;
-                }
-            }
-            text = &short;
-            let at = [x + place(to, w, size[0]), y + (h - size[1]) / 2.0];
-            self.text(at, text, f);
-            return;
-        }
+        let short = self.shorten(text, f, w);
+        let text = short.as_deref().unwrap_or(text);
+        let size = self.measure(text, f, None);
         self.text([x + place(to, w, size[0]), y + (h - size[1]) / 2.0], text, f);
+    }
+
+    /// Обрезанная многоточием строка; `None` — влезает и так
+    pub fn shorten(&mut self, text: &str, f: &Font, w: f32) -> Option<String> {
+        if self.measure(text, f, None)[0] <= w + 0.5 {
+            return None;
+        }
+        let mut end = text.len();
+        loop {
+            end = text[..end].char_indices().next_back().map_or(0, |c| c.0);
+            let short = format!("{}…", text[..end].trim_end());
+            if end == 0 || self.measure(&short, f, None)[0] <= w {
+                return Some(short);
+            }
+        }
     }
 
     // --- Мышь и клавиши ---
@@ -883,10 +1103,14 @@ impl Ui {
     /// Кнопка без вида: только что с ней делают. `tab` — можно выбрать клавишей Tab
     pub fn touch(&mut self, id: Id, area: Area, tab: bool) -> Touch {
         let over = self.over(area);
-        let e = &self.events;
         if tab && !self.deaf {
-            self.order.push(id);
+            let mut inside = self.inside.iter().rev().filter(|i| self.clip.len() > i.2).map(|i| (i.0, i.1));
+            self.order.push(Stop { id, area, inside: [inside.next(), inside.next()] });
         }
+        if over && tab && self.moved && self.roam == Roam::Mouse && self.held.is_none() {
+            self.focus = Some(id);
+        }
+        let e = &self.events;
         if over && e.down[0] {
             self.held = Some(id);
             if tab {
@@ -903,23 +1127,29 @@ impl Ui {
             right: over && e.down[1],
             middle: over && e.down[2],
             double: over && e.down[0] && e.double,
-            focus: focus && self.focus_shown,
+            focus: focus && (self.focus_shown || self.roam >= Roam::Seen),
         }
     }
 
     /// Начать прокручиваемую область: возвращает, на сколько содержимое сдвинуто вверх. `tall` — его высота.
     /// Полоса справа узкая
     pub fn scroll(&mut self, id: Id, area: Area, tall: f32) -> f32 {
-        self.scroll_by(id, area, tall, false)
+        self.scroll_by(id, area, tall, Bar::Thin)
+    }
+
+    /// То же, но полоса скруглённая — на новых экранах
+    pub fn scroll_soft(&mut self, id: Id, area: Area, tall: f32, k: f32) -> f32 {
+        self.scroll_by(id, area, tall, Bar::Soft(k))
     }
 
     /// То же, но полоса широкая и со стрелками — в окне рюкзака
     pub fn scroll_wide(&mut self, id: Id, area: Area, tall: f32) -> f32 {
-        self.scroll_by(id, area, tall, true)
+        self.scroll_by(id, area, tall, Bar::Wide)
     }
 
-    fn scroll_by(&mut self, id: Id, area: Area, tall: f32, wide: bool) -> f32 {
+    fn scroll_by(&mut self, id: Id, area: Area, tall: f32, style: Bar) -> f32 {
         let [x, y, w, h] = area;
+        let wide = style == Bar::Wide;
         let most = (tall - h).max(0.0);
         let mut at = self.scrolls.get(&id).copied().unwrap_or(0.0);
         if self.over(area) && self.events.wheel != 0.0 {
@@ -927,7 +1157,11 @@ impl Ui {
             self.events.wheel = 0.0;
         }
         if most > 0.0 {
-            let bar = if wide { [x + w - 17.0, y, 17.0, h] } else { [x + w - 13.0, y, 10.0, h] };
+            let bar = match style {
+                Bar::Thin => [x + w - 13.0, y, 10.0, h],
+                Bar::Wide => [x + w - 17.0, y, 17.0, h],
+                Bar::Soft(k) => [x + w - 16.0 * k, y, 10.0 * k, h],
+            };
             let end = if wide { 17.0 } else { 0.0 }; // кнопка со стрелкой
             let way = h - 2.0 * end;
             let size = (way * h / tall).max(24.0);
@@ -955,8 +1189,13 @@ impl Ui {
                 at = (my - self.grip - y - end) / (way - size) * most;
             }
             at = at.clamp(0.0, most);
-            let look = Look::fill(rgba(0xbc_aa76, if over || self.held == Some(grip) { 0.95 } else { 0.7 })).round(3.0);
-            if wide {
+            let lit = over || self.held == Some(grip);
+            let look = Look::fill(rgba(0xbc_aa76, if lit { 0.95 } else { 0.7 })).round(3.0);
+            if let Bar::Soft(k) = style {
+                let look = Look::fill(rgb(if lit { 0xb8_b071 } else { 0x96_8f5a })).round(5.0 * k);
+                self.rect(bar, &Look::fill(rgba(0x30_4433, 0.8)).round(5.0 * k));
+                self.rect([bar[0], top(at), bar[2], size], &look);
+            } else if wide {
                 let gold = Look::fill(rgb(0xbc_aa76));
                 self.fill(bar, rgb(0x24_352f));
                 self.fill([bar[0] + 2.0, top(at), 13.0, size], rgb(0xbc_aa76));
@@ -969,6 +1208,7 @@ impl Ui {
         }
         let at = at.clamp(0.0, most);
         self.scrolls.insert(id, at);
+        self.within(id, area);
         at.round()
     }
 
@@ -1054,6 +1294,26 @@ impl Ui {
 
 pub fn piece<'a>(text: &'a str, f: &Font) -> Piece<'a> {
     Piece { text, weight: f.weight, color: f.color, italic: f.italic }
+}
+
+/// Сосед в сторону стрелки: по оси 0 — вбок, 1 — вверх или вниз. Вверх и вниз выбор ходит по кругу, вбок — в своём ряду
+fn nearest(stops: &[Stop], at: usize, (axis, sign): (usize, f32)) -> Option<usize> {
+    let me = stops[at].area;
+    let middle = |a: &Area, i: usize| a[i] + a[i + 2] / 2.0;
+    let ahead = |a: &Area| (middle(a, axis) - middle(&me, axis)) * sign;
+    let across = 1 - axis;
+    // Сколько не хватает, чтобы стоять друг напротив друга
+    let gap = |a: &Area| {
+        let (from, to) = (a[across].max(me[across]), (a[across] + a[across + 2]).min(me[across] + me[across + 2]));
+        (from - to).max(0.0)
+    };
+    let aside = |a: &Area| (middle(a, across) - middle(&me, across)).abs();
+    let far = |a: &Area| a[axis + 2].min(me[axis + 2]) / 2.0;
+    let others = || stops.iter().map(|s| s.area).enumerate().filter(|(i, a)| *i != at && (axis == 1 || gap(a) == 0.0));
+    let score = |a: &Area| ahead(a) + 3.0 * gap(a) + 0.01 * aside(a);
+    let best = others().filter(|(_, a)| ahead(a) > far(a)).min_by(|a, b| score(&a.1).total_cmp(&score(&b.1)));
+    let round = || others().filter(|(_, a)| axis == 1 && ahead(a) < -far(a)).min_by(|a, b| score(&a.1).total_cmp(&score(&b.1)));
+    best.or_else(round).map(|b| b.0)
 }
 
 fn place(to: To, w: f32, size: f32) -> f32 {

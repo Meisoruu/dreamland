@@ -1,9 +1,9 @@
 //! Меню: все экраны до мира и поверх него. Сам ничего не запускает — отдаёт просьбы ([`Order`]), их выполняет `shell`.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use chrono::{DateTime, Datelike, Local, TimeZone, Timelike};
-use dreamland_core::config::VERSION;
 use dreamland_core::mobs::enemies::Difficulty;
 use dreamland_core::protocol::from_server::Online;
 use dreamland_core::protocol::{Address, clean_nick, is_lan_host, parse_address};
@@ -11,118 +11,56 @@ use dreamland_server::net::lan;
 use dreamland_server::worlds::{self, WorldInfo};
 
 use crate::binds::{Binds, GROUPS, Press, action, is_modifier, key_label, refusal};
+use crate::board::TURN;
 use crate::field::Field;
-use crate::forms::{self, BUTTON, Button, CREAM, Form, INFO, panel};
+use crate::forms::{self, BUTTON, Button, CREAM, Form, panel};
+use crate::front::{Choice, Front};
 use crate::settings::{APIS, CLOUDS, FPS, GRAPHICS, MINIMAP, Memory};
-use crate::ui::{Key, Look, Shadow, To, Ui, font, id, rgb, rgba};
+use crate::ui::{Kept, Key, Look, Roam, Shadow, To, Ui, font, id, rgb, rgba};
+
+mod pause;
+mod saves;
+#[cfg(test)]
+mod tests;
 
 const BLACK: &[Shadow] = &[(1.0, 1.0, rgb(0), 0.0)];
-const PRESSED: &[Shadow] = &[(0.0, 2.0, rgba(0x13_231d, 0.9), 0.0)];
+const PRESSED: &[Shadow] = &[(1.0, 2.0, rgb(0x10_180b), 0.0)];
 const LEVELS: [&str; 4] = ["Мирная", "Лёгкая", "Нормальная", "Сложная"];
-/// Мир сервера: был до списка миров и всегда есть среди миров для сервера
-const HOST_WORLD: &str = "server";
+/// Панель выезжает и уезжает, с
+const SLIDE_IN: f64 = 0.36;
+const SLIDE_OUT: f64 = 0.26;
 
-const FOREST: [[f32; 2]; 36] = steps([
-    (0., 73.),
-    (8., 73.),
-    (8., 69.),
-    (16., 69.),
-    (16., 65.),
-    (21., 65.),
-    (21., 57.),
-    (26., 57.),
-    (26., 63.),
-    (32., 63.),
-    (32., 67.),
-    (41., 67.),
-    (41., 63.),
-    (48., 63.),
-    (48., 57.),
-    (53., 57.),
-    (53., 50.),
-    (58., 50.),
-    (58., 56.),
-    (64., 56.),
-    (64., 64.),
-    (71., 64.),
-    (71., 69.),
-    (78., 69.),
-    (78., 65.),
-    (84., 65.),
-    (84., 70.),
-    (92., 70.),
-    (92., 67.),
-    (100., 67.),
-    (100., 100.),
-    (75., 100.),
-    (50., 100.),
-    (25., 100.),
-    (10., 100.),
-    (0., 100.),
-]);
-const NEAR_FOREST: [[f32; 2]; 36] = steps([
-    (0., 83.),
-    (7., 83.),
-    (7., 76.),
-    (13., 76.),
-    (13., 82.),
-    (21., 82.),
-    (21., 73.),
-    (27., 73.),
-    (27., 81.),
-    (35., 81.),
-    (35., 76.),
-    (43., 76.),
-    (43., 83.),
-    (51., 83.),
-    (51., 74.),
-    (58., 74.),
-    (58., 82.),
-    (68., 82.),
-    (68., 77.),
-    (76., 77.),
-    (76., 83.),
-    (85., 83.),
-    (85., 75.),
-    (91., 75.),
-    (91., 81.),
-    (100., 81.),
-    (100., 100.),
-    (90., 100.),
-    (80., 100.),
-    (70., 100.),
-    (60., 100.),
-    (50., 100.),
-    (40., 100.),
-    (30., 100.),
-    (20., 100.),
-    (0., 100.),
-]);
-
-const fn steps(list: [(f32, f32); 36]) -> [[f32; 2]; 36] {
-    let mut out = [[0.0; 2]; 36];
-    let mut i = 0;
-    while i < 36 {
-        out[i] = [list[i].0 / 100.0, list[i].1 / 100.0];
-        i += 1;
-    }
-    out
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 pub enum Page {
     #[default]
     Main,
+    Profile,
+    Quit,
     Worlds,
     NewWorld,
-    Create,
-    Hosting,
     Connect,
     Settings,
     Controls,
     Bench,
     Status,
     Pause,
+    /// Управление своим сервером
+    Host,
+    /// Вопрос с отменой
+    Ask,
+}
+
+/// На чём лежит экран
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Under {
+    /// Панель выезжает сбоку от главного меню
+    Menu,
+    /// Список миров на размытом фоне; главное меню скрыто
+    Worlds,
+    /// Посреди окна на обычном фоне; главное меню скрыто
+    Front,
+    /// Поверх мира
+    Game,
 }
 
 /// Просьба к игре
@@ -134,12 +72,6 @@ pub enum Order {
         name: String,
         fresh: bool,
     },
-    Host {
-        world: String,
-        port: u16,
-    },
-    EnterHost,
-    StopHost,
     Connect(Address),
     /// Прервать подключение или запуск мира
     Cancel,
@@ -151,16 +83,17 @@ pub enum Order {
     Resume,
     Leave,
     OpenLan,
+    CloseLan,
     Kick(String),
     Difficulty(Difficulty),
+    Copy(String),
 }
 
-/// Свой сервер работает
+/// Свой мир открыт для сети
 #[derive(Clone, Debug, Default)]
-pub struct Hosting {
+pub struct Lan {
     pub port: u16,
     pub addresses: Vec<lan::Address>,
-    pub warnings: Vec<String>,
 }
 
 /// Экран «Загрузка…» или ошибка
@@ -176,12 +109,12 @@ pub struct Status {
 
 /// Что меню знает об идущей игре
 pub struct Game<'a> {
-    pub local: bool,
-    pub host: bool,
-    pub single: bool,
-    /// Можно открыть для сети
-    pub can_open: bool,
-    /// Кого можно выгнать: все, кроме себя
+    pub world: &'a str,
+    pub creative: bool,
+    /// Мир свой, а не друга
+    pub mine: bool,
+    pub lan: Option<&'a Lan>,
+    /// Все, кроме себя
     pub players: Vec<&'a Online>,
     pub difficulty: Difficulty,
     /// Какое качество выбрало «Авто»
@@ -192,7 +125,6 @@ pub struct Desk<'a> {
     pub memory: &'a mut Memory,
     pub binds: &'a mut Binds,
     pub game: Option<Game<'a>>,
-    pub hosting: Option<&'a Hosting>,
     /// Игры, найденные в сети; None — ещё ищем
     pub found: Option<&'a [lan::Found]>,
     /// Видеокарты этого компьютера: название, номера производителя и устройства
@@ -222,21 +154,42 @@ pub struct Menu {
     pub page: Page,
     root: PathBuf,
     pub nick: Field,
-    nick_focus: bool,
+    front: Front,
+    /// Когда выехала панель и какая ещё уезжает
+    opened: f64,
+    leaving: Option<(Page, f64)>,
+    /// Кадр, в котором меню рисовали последний раз
+    seen: u64,
+    /// Панель поехала: с какой громкостью подуть ветру
+    pub breeze: Option<f64>,
+    /// Насколько главное меню спрятано и размыт фон, 0…1
+    hidden: f32,
+    soft: f32,
+    /// Когда затемнился мир под паузой
+    dimmed: f64,
+    /// Что было выбрано на экранах, с которых ушли глубже
+    kept: HashMap<Page, Kept>,
+    /// Возвращаемся на прежний экран, а не открываем новый
+    returning: bool,
     worlds: Vec<WorldInfo>,
     selected: Option<String>,
-    /// «Удалить» нажато один раз
-    armed: bool,
+    /// Открыто меню «…»: чьё и только ли что
+    more: Option<(String, bool)>,
+    previews: saves::Previews,
+    question: Option<pause::Question>,
     error: String,
     renaming: Option<String>,
-    for_server: bool,
     name: Field,
     seed: Field,
     level: usize,
     creative: bool,
-    port: Field,
-    host_world: String,
     address: Field,
+    join_port: Field,
+    /// Мир открывается для сети, и чем это кончилось
+    opening: bool,
+    lan_trouble: String,
+    /// Какой адрес скопирован и до какого времени об этом сказано
+    copied_address: Option<(String, f64)>,
     pub status: Status,
     pub result: Result,
     /// Настройки открыты из паузы
@@ -245,31 +198,10 @@ pub struct Menu {
     clear_area: Option<[f32; 4]>,
     /// Ответ на «Скопировать лог» и до какого времени он виден
     copied: Option<(bool, f64)>,
-    pub lan_note: String,
     /// Настройки изменились — записать
     pub changed: bool,
-    pub host_message: String,
     shown: Page,
     orders: Vec<Order>,
-}
-
-fn part_of_day(at: DateTime<Local>) -> String {
-    format!("{:02}:{:02}", at.hour(), at.minute())
-}
-
-/// «сегодня в 14:05», «5 декабря», «5 декабря 2025 г.»
-fn ago(ms: f64, now: DateTime<Local>) -> Option<String> {
-    const MONTHS: [&str; 12] =
-        ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
-    let at = Local.timestamp_millis_opt(ms as i64).single().filter(|_| ms > 0.0)?;
-    let (d, month) = (at.day(), MONTHS[at.month0() as usize]);
-    Some(if at.date_naive() == now.date_naive() {
-        format!("сегодня в {}", part_of_day(at))
-    } else if at.year() == now.year() {
-        format!("{d} {month}")
-    } else {
-        format!("{d} {month} {} г.", at.year())
-    })
 }
 
 fn size_text(b: u64) -> String {
@@ -280,43 +212,45 @@ fn size_text(b: u64) -> String {
     }
 }
 
-/// Сведения о мире одной строкой
-fn about(w: &WorldInfo) -> String {
-    let mode = w.creative.map(|c| if c { "творчество" } else { "выживание" }.to_owned());
-    let day = (w.day > 0).then(|| format!("день {}", w.day + 1));
-    let played = ago(w.last_played, Local::now()).map(|t| format!("играли {t}"));
-    [mode, day, played, Some(size_text(w.size))].into_iter().flatten().collect::<Vec<_>>().join(" · ")
-}
-
 impl Menu {
-    pub fn new(root: PathBuf, nick: &str, port: u16) -> Self {
+    pub fn new(root: PathBuf, nick: &str) -> Self {
         Self {
             page: Page::Main,
             root,
             nick: Field::new(nick, 16),
-            nick_focus: false,
+            front: Front::default(),
+            opened: 0.0,
+            leaving: None,
+            seen: 0,
+            breeze: None,
+            hidden: 0.0,
+            soft: 0.0,
+            dimmed: 0.0,
+            kept: HashMap::new(),
+            returning: false,
             worlds: Vec::new(),
             selected: None,
-            armed: false,
+            more: None,
+            previews: saves::Previews::default(),
+            question: None,
             error: String::new(),
             renaming: None,
-            for_server: false,
             name: Field::new("", worlds::NAME_MAX),
             seed: Field::new("", 40),
             level: 2,
             creative: false,
-            port: Field::new(&port.to_string(), 5),
-            host_world: HOST_WORLD.into(),
             address: Field::new("", 80),
+            join_port: Field::new("25565", 5),
+            opening: false,
+            lan_trouble: String::new(),
+            copied_address: None,
             status: Status::default(),
             result: Result::default(),
             from_pause: false,
             wait: None,
             clear_area: None,
             copied: None,
-            lan_note: String::new(),
             changed: false,
-            host_message: String::new(),
             shown: Page::Main,
             orders: Vec::new(),
         }
@@ -359,21 +293,20 @@ impl Menu {
         }
     }
 
+    /// Список миров; выбран `keep`, а без него — самый недавний
     pub fn show_worlds(&mut self, keep: Option<String>) {
         self.error.clear();
-        self.armed = false;
+        self.more = None;
         self.worlds = worlds::list(&self.root);
-        let keep = keep.or(self.selected.take());
         let known = keep.filter(|k| self.worlds.iter().any(|w| w.id == *k));
         self.selected = known.or_else(|| self.worlds.first().map(|w| w.id.clone()));
         self.show(Page::Worlds);
     }
 
-    fn show_new(&mut self, rename: Option<String>, server: bool) {
-        self.for_server = server;
+    fn show_new(&mut self, rename: Option<String>) {
         let old = rename.as_ref().and_then(|id| self.worlds.iter().find(|w| w.id == *id)).map(|w| w.name.clone());
         self.renaming = rename;
-        self.name.set(&old.unwrap_or_else(|| format!("Мир {}", self.worlds.len() + 1)));
+        self.name.set(&old.unwrap_or_else(|| self.free_name()));
         self.name.select_all();
         self.seed.set("");
         (self.level, self.creative) = (2, false);
@@ -381,25 +314,29 @@ impl Menu {
         self.show(Page::NewWorld);
     }
 
+    /// «Мир 5»: такого названия в списке ещё нет
+    fn free_name(&self) -> String {
+        let names = (self.worlds.len() + 1..).map(|n| format!("Мир {n}"));
+        names.into_iter().find(|n| self.worlds.iter().all(|w| w.name != *n)).unwrap_or_default()
+    }
+
     fn submit_new(&mut self) {
         let name = worlds::clean_name(self.name.text());
         if name.is_empty() {
-            self.error = "Введите название.".into();
+            self.error = "Введи название.".into();
             return;
         }
         if let Some(id) = self.renaming.clone() {
             match worlds::rename(&self.root, &id, &name) {
-                Ok(_) => self.show_worlds(Some(id)),
+                Ok(_) => {
+                    self.show_worlds(Some(id));
+                    self.returning = true;
+                }
                 Err(e) => self.error = e.to_string(),
             }
             return;
         }
         match worlds::create(&self.root, &name, self.creative, Difficulty::ALL[self.level], self.seed.text()) {
-            Ok(w) if self.for_server => {
-                self.worlds = worlds::list(&self.root);
-                self.host_world = w.id;
-                self.show(Page::Create);
-            }
             Ok(w) => {
                 self.selected = Some(w.id.clone());
                 self.orders.push(Order::Play { world: w.id, name: w.name, fresh: true });
@@ -408,18 +345,24 @@ impl Menu {
         }
     }
 
-    fn delete(&mut self) {
-        if !std::mem::replace(&mut self.armed, true) {
-            return;
-        }
-        let Some(id) = self.selected.take() else { return };
-        match worlds::delete(&self.root, &id) {
-            Ok(()) => self.show_worlds(None),
+    /// Мир удалён — выбран его сосед по списку
+    fn delete(&mut self, id: &str) {
+        let at = self.worlds.iter().position(|w| w.id == id).unwrap_or(0);
+        let near = self.worlds.get(at + 1).or(at.checked_sub(1).and_then(|i| self.worlds.get(i))).map(|w| w.id.clone());
+        match worlds::delete(&self.root, id) {
+            Ok(()) => self.show_worlds(near),
             Err(e) => {
-                self.selected = Some(id);
-                self.armed = false;
-                self.error = e.to_string();
+                self.show_worlds(Some(id.to_owned()));
+                self.error = format!("Мир не удалён: {e}");
             }
+        }
+        self.returning = true;
+    }
+
+    /// Мир записался, а с ним и его картинка: список перечитать, если он на экране
+    pub fn worlds_changed(&mut self) {
+        if self.under(self.page) == Under::Worlds {
+            self.worlds = worlds::list(&self.root);
         }
     }
 
@@ -433,7 +376,8 @@ impl Menu {
         match parse_address(text) {
             Err(e) => self.error = e.into(),
             Ok(a) if !is_lan_host(&a.host) => {
-                self.error = "Нужен адрес компьютера с сервером в локальной сети или в Radmin VPN (начинается с 26).".into();
+                self.error =
+                    "Это адрес из интернета. Нужен адрес друга в локальной сети или в Radmin VPN, он начинается с 26.".into();
             }
             Ok(a) => {
                 self.error.clear();
@@ -442,21 +386,16 @@ impl Menu {
         }
     }
 
-    fn start_host(&mut self, desk: &mut Desk) {
-        match self.port.text().parse::<u16>() {
-            Ok(port) if port >= 1024 => {
-                desk.memory.settings.port = port;
-                self.changed = true;
-                self.error.clear();
-                self.orders.push(Order::Host { world: self.host_world.clone(), port });
-            }
-            _ => self.error = "Порт — число от 1024 до 65535. Обычно 25565.".into(),
-        }
-    }
-
+    /// Форма подключения; введённое раньше остаётся
     pub fn show_connect(&mut self) {
         self.error.clear();
         self.show(Page::Connect);
+    }
+
+    /// Подключиться не вышло: причина — прямо в форме
+    pub fn connect_failed(&mut self, why: &str) {
+        self.show(Page::Connect);
+        self.error = why.to_owned();
     }
 
     /// Настройки прямо из игры; «Назад» ведёт на паузу
@@ -467,21 +406,59 @@ impl Menu {
 
     /// Назад: Esc и кнопка
     fn back(&mut self) {
+        self.returning = true;
+        self.error.clear();
         match self.page {
-            Page::Main | Page::Pause | Page::Hosting => {}
-            Page::NewWorld if self.for_server => self.show(Page::Create),
-            Page::NewWorld => self.show_worlds(None),
+            Page::Main | Page::Pause => {}
+            Page::NewWorld => self.show(Page::Worlds),
             Page::Controls => self.show(Page::Settings),
+            Page::Host => self.show(Page::Pause),
             Page::Settings if self.from_pause => self.show(Page::Pause),
+            Page::Ask => self.show(self.question.as_ref().map_or(Page::Main, |q| q.back)),
             Page::Status => {
                 self.orders.push(Order::Cancel);
                 match self.status.back {
-                    Page::Connect => self.show_connect(),
+                    Page::Worlds => self.show_worlds(self.selected.clone()),
                     page => self.show(page),
                 }
             }
             _ => self.show(Page::Main),
         }
+    }
+
+    /// На чём лежит экран
+    fn under(&self, page: Page) -> Under {
+        match page {
+            Page::Pause | Page::Host => Under::Game,
+            Page::Settings | Page::Controls if self.from_pause => Under::Game,
+            Page::Worlds | Page::NewWorld => Under::Worlds,
+            Page::Connect => Under::Front,
+            Page::Ask => self.question.as_ref().map_or(Under::Menu, |q| self.under(q.back)),
+            Page::Status => match self.status.back {
+                Page::Status => Under::Menu,
+                back => self.under(back),
+            },
+            _ => Under::Menu,
+        }
+    }
+
+    /// Откуда запускают мир: туда и вернёт «Назад»
+    pub fn origin(&self) -> Page {
+        match self.page {
+            Page::Status => self.status.back,
+            page if self.under(page) == Under::Worlds => Page::Worlds,
+            _ => Page::Main,
+        }
+    }
+
+    /// Открыто поверх мира: под экраном видна игра
+    pub fn over_game(&self) -> bool {
+        self.under(self.page) == Under::Game
+    }
+
+    /// Насколько размыт мир под паузой, 0…1
+    pub fn haze(&self, now: f64) -> f32 {
+        if self.over_game() { ((now - self.dimmed) / TURN).clamp(0.0, 1.0) as f32 } else { 0.0 }
     }
 
     /// Меню ждёт клавишу для действия: она не должна дойти ни до полей, ни до игры
@@ -576,354 +553,229 @@ impl Menu {
         }
     }
 
+    /// Экран сменился. Прежний уходит на глазах только в главное меню, иначе его место сразу занимает новый; выбор и
+    /// прокрутка прежнего помнятся, пока на него можно вернуться
+    fn turn_page(&mut self, ui: &mut Ui) {
+        let again = ui.frame != self.seen + 1;
+        self.seen = ui.frame;
+        let returning = std::mem::take(&mut self.returning);
+        let was = std::mem::replace(&mut self.shown, self.page);
+        if was == self.page && !again {
+            return;
+        }
+        self.leaving = None;
+        if again {
+            self.kept.clear();
+            (self.hidden, self.soft) = (0.0, 0.0);
+            self.dimmed = ui.now;
+        } else if !returning {
+            self.kept.insert(was, ui.keep());
+        }
+        if self.page != Page::Worlds {
+            self.more = None;
+        }
+        let kept = self.kept.remove(&self.page).filter(|_| returning);
+        if self.under(self.page) != Under::Worlds {
+            self.previews.rest();
+        }
+        if self.page == Page::Main {
+            if was == Page::Main {
+                return;
+            }
+            ui.calm();
+            ui.focus = kept.and_then(|k| k.focus);
+            self.leaving = Some((was, ui.now));
+            if self.under(was) == Under::Menu {
+                self.breeze = Some(0.5);
+            }
+            return;
+        }
+        ui.fresh();
+        self.opened = ui.now;
+        if self.under(self.page) == Under::Menu {
+            self.breeze = Some(0.85);
+        }
+        // Под окошком виден тот же кусок списка миров
+        let below = self.kept.get(&Page::Worlds).filter(|_| self.under(self.page) == Under::Worlds);
+        if let Some(k) = kept.as_ref().or(below) {
+            ui.recall(k);
+        }
+        ui.focus = match self.page {
+            Page::NewWorld => Some(id("название")),
+            Page::Connect => Some(id("адрес")),
+            Page::Profile => Some(id("ник")),
+            Page::Ask => Some(id("отмена")),
+            // Мир могли переименовать или удалить: выбран тот, что подсвечен
+            Page::Worlds => Some(self.first_stop()),
+            Page::Pause if kept.is_none() => Some(id("продолжить")),
+            Page::Host if kept.is_none() => Some(id("назад")),
+            _ => kept.and_then(|k| k.focus),
+        };
+        if self.page == Page::Worlds {
+            self.reveal(ui, self.chosen());
+        }
+    }
+
     /// Нарисовать и выслушать. Меню закрывает всё окно, кроме паузы
     pub fn draw(&mut self, ui: &mut Ui, desk: &mut Desk) -> Vec<Order> {
-        if self.page != self.shown {
-            self.shown = self.page;
-            ui.fresh();
-            if self.page == Page::NewWorld {
-                ui.focus = Some(id("название"));
-            }
-            if self.page == Page::Connect {
-                ui.focus = Some(id("адрес"));
-            }
-        }
-        if self.page == Page::Pause {
-            let [w, h] = ui.size;
-            ui.fill([0.0, 0.0, w, h], rgba(0, 0.55));
+        self.turn_page(ui);
+        let page = self.page;
+        let under = self.under(page);
+        let [w, h] = ui.size;
+        if under == Under::Game {
+            // Мир под паузой размыт, а поверх него — ровное затемнение
+            ui.fill([0.0, 0.0, w, h], rgba(0x04_130e, 0.6 * self.haze(ui.now)));
         } else {
-            background(ui);
+            let step = ui.dt as f32 / TURN as f32;
+            let go = |v: f32, on: bool| (v + if on { step } else { -step }).clamp(0.0, 1.0);
+            self.hidden = go(self.hidden, matches!(under, Under::Worlds | Under::Front));
+            self.soft = go(self.soft, under == Under::Worlds);
+            self.front.background(ui, &desk.memory.settings, self.soft);
+            if self.hidden < 1.0 {
+                ui.fade(1.0 - self.hidden);
+                self.main(ui, desk);
+                ui.unfade();
+            }
         }
-        match self.page {
-            Page::Main => self.main(ui, desk),
-            Page::Worlds => self.worlds(ui),
-            Page::NewWorld => self.new_world(ui),
-            Page::Create => self.create(ui, desk),
-            Page::Hosting => self.hosting(ui, desk),
-            Page::Connect => self.connect_page(ui, desk),
-            Page::Settings => self.settings(ui, desk),
-            Page::Controls => self.controls(ui, desk),
-            Page::Bench => self.bench(ui, desk),
-            Page::Status => self.status_page(ui),
-            Page::Pause => self.pause(ui, desk),
+        if let Some((old, since)) = self.leaving {
+            let slides = self.under(old) == Under::Menu;
+            let t = ((ui.now - since) / if slides { SLIDE_OUT } else { TURN }) as f32;
+            if t >= 1.0 {
+                self.leaving = None;
+                ui.forget_sizes();
+            } else if slides {
+                ui.aside = Some((curve([0.42, 0.0, 1.0, 1.0], t), 1.0 - t));
+                ui.mute(|ui| self.show_page(old, ui, desk));
+            } else {
+                ui.fade(1.0 - t);
+                ui.mute(|ui| self.show_page(old, ui, desk));
+                ui.unfade();
+            }
         }
+        if page != Page::Main {
+            let t = ui.now - self.opened;
+            ui.roam(Roam::Arrows);
+            if under == Under::Menu {
+                ui.aside = Some((1.0 - curve([0.2, 0.8, 0.2, 1.0], (t / SLIDE_IN) as f32), (t / 0.22).min(1.0) as f32));
+                self.show_page(page, ui, desk);
+            } else {
+                ui.aside = None;
+                if under == Under::Worlds && !matches!(page, Page::Worlds | Page::Status) {
+                    // Окошко поверх списка миров
+                    self.worlds(ui, false);
+                    ui.fill([0.0, 0.0, w, h], rgba(0x04_130e, 0.55 * (t / TURN).min(1.0) as f32));
+                }
+                ui.fade((t / TURN).min(1.0) as f32);
+                self.show_page(page, ui, desk);
+                ui.unfade();
+            }
+        }
+        ui.aside = None;
         if self.wait.is_some() {
             self.key_dialog(ui, desk.binds);
-        } else if desk.game.is_some() && ui.events.keys.contains(&Key::Escape) && !ui.list_shown() {
-            // Esc закрывает только то, что открыли из игры
-            if self.page == Page::Pause {
+        } else if self.page == page && page != Page::Main && !ui.list_shown() {
+            let escape = ui.events.keys.contains(&Key::Escape);
+            // Щелчок мимо боковой панели и настроек закрывает их; новые экраны и загрузку случайный щелчок не прервёт
+            let light = matches!(page, Page::Settings | Page::Controls | Page::Profile | Page::Quit | Page::Bench);
+            let aside = light && ui.pressed() && !ui.over(ui.panel);
+            if escape && page == Page::Pause {
                 self.orders.push(Order::Resume);
-            } else {
+            } else if escape || aside {
                 self.back();
             }
         }
         std::mem::take(&mut self.orders)
     }
 
+    fn show_page(&mut self, page: Page, ui: &mut Ui, desk: &mut Desk) {
+        match page {
+            Page::Main => {}
+            Page::Profile => self.profile(ui, desk),
+            Page::Quit => self.quit(ui),
+            Page::Worlds => self.worlds(ui, self.page == Page::Worlds),
+            Page::NewWorld => self.new_world(ui),
+            Page::Connect => self.connect_page(ui, desk),
+            Page::Settings => self.settings(ui, desk),
+            Page::Controls => self.controls(ui, desk),
+            Page::Bench => self.bench(ui, desk),
+            Page::Status => self.status_page(ui),
+            Page::Pause => self.pause(ui, desk),
+            Page::Host => self.host_page(ui, desk),
+            Page::Ask => self.ask_page(ui),
+        }
+    }
+
+    /// Главное меню; под открытой панелью оно видно, но не нажимается
     fn main(&mut self, ui: &mut Ui, desk: &mut Desk) {
-        let size = (ui.size[0] * 0.1).clamp(38.0, 60.0);
-        let mut page = None;
-        panel(ui, "главное", false, false, |f| {
-            f.title("dreamland", size);
-            f.input("ник", "Ник", &mut self.nick, "Игрок");
-            if f.button("Одиночная игра") {
-                page = Some(Page::Worlds);
+        let nick = &desk.memory.settings.nick;
+        if self.page != Page::Main {
+            let aside = self.under(self.page) == Under::Menu;
+            ui.mute(|ui| self.front.menu(ui, nick, aside));
+            return;
+        }
+        if self.nick.text() != nick {
+            self.nick.set(nick); // ник поменяли и не сохранили
+        }
+        let Some(choice) = self.front.menu(ui, nick, false) else { return };
+        match choice {
+            // Последний мир, в котором играли; миров нет — покажем, где создать
+            Choice::Continue => {
+                self.worlds = worlds::list(&self.root);
+                match self.worlds.first() {
+                    Some(w) => self.orders.push(Order::Play { world: w.id.clone(), name: w.name.clone(), fresh: false }),
+                    None => self.show_worlds(None),
+                }
             }
-            if f.button("Создать сервер") {
-                page = Some(if desk.hosting.is_some() { Page::Hosting } else { Page::Create });
+            Choice::Single => self.show_worlds(None),
+            Choice::Network => self.show_connect(),
+            Choice::Settings => {
+                self.from_pause = false;
+                self.show(Page::Settings);
             }
-            if f.button("Подключиться") {
-                page = Some(Page::Connect);
+            Choice::Quit => self.show(Page::Quit),
+            Choice::Profile => {
+                self.nick.select_all();
+                self.show(Page::Profile);
             }
-            if f.button("Настройки") {
-                page = Some(Page::Settings);
-            }
-            if f.button("Проверить FPS") {
-                self.orders.push(Order::Bench);
-            }
-            if f.button("Выйти из игры") {
-                self.orders.push(Order::Quit);
-            }
-            let small = font(11.0, 400, rgba(0xdf_dfc4, 0.82), &[]);
-            f.space(4.0);
-            let at = f.place(15.0);
-            f.ui.label(at, &format!("версия {VERSION}"), &small, To::Middle);
+        }
+    }
+
+    fn profile(&mut self, ui: &mut Ui, desk: &mut Desk) {
+        let (mut save, mut back) = (false, false);
+        panel(ui, "профиль", false, |f| {
+            f.h2("Профиль");
+            save |= f.input("ник", "Ник", &mut self.nick, "Игрок");
+            save |= f.button("Сохранить");
+            back |= f.button("Назад");
         });
-        let focus = ui.focus == Some(id("ник"));
-        if self.nick_focus && !focus {
+        if save {
             let nick = clean_nick(self.nick.text());
-            self.nick.set(&nick);
-            if desk.memory.settings.nick != nick {
+            if !nick.is_empty() && desk.memory.settings.nick != nick {
                 desk.memory.settings.nick = nick;
                 self.changed = true;
             }
         }
-        self.nick_focus = focus;
-        match page {
-            Some(Page::Worlds) => self.show_worlds(None),
-            Some(Page::Create) => {
-                self.error.clear();
-                self.worlds = worlds::list(&self.root);
-                self.show(Page::Create);
-            }
-            Some(Page::Connect) => self.show_connect(),
-            Some(page) => {
-                self.from_pause = false;
-                self.show(page);
-            }
-            None => {}
+        if save || back {
+            self.back();
         }
     }
 
-    fn worlds(&mut self, ui: &mut Ui) {
-        let mut hit = None;
-        let mut play = false;
-        let mut act = None;
-        panel(ui, "миры", true, false, |f| {
-            f.h2("Миры");
-            if self.worlds.is_empty() {
-                f.space(26.0); // пустой список занимает свои отступы
-                f.note("Миров пока нет — создайте первый.");
-            } else {
-                let most = f.tall * 0.46;
-                f.space(6.0);
-                f.listing("миры", most, (6.0, 0.0), |f| {
-                    for w in &self.worlds {
-                        let area = f.place(58.0);
-                        let chosen = self.selected.as_ref() == Some(&w.id);
-                        let t = f.ui.touch(id(("мир", &w.id)), area, true);
-                        world_row(f, area, chosen, t.hover || t.focus, &w.name, &about(w));
-                        if t.click {
-                            hit = Some(w.id.clone());
-                        }
-                        if t.double {
-                            (hit, play) = (Some(w.id.clone()), true);
-                        }
-                    }
-                });
-                f.space(10.0);
-            }
-            f.error(&self.error);
-            let on = self.selected.is_some();
-            play |= f.button_as("играть", "Играть", &Button { on, ..BUTTON });
-            if f.button("Создать мир") {
-                act = Some(0);
-            }
-            let delete = if self.armed { "Точно удалить?" } else { "Удалить" };
-            let row = [
-                ("переименовать", "Переименовать", Button { on, ..BUTTON }),
-                ("удалить", delete, Button { on, danger: self.armed, ..BUTTON }),
-            ];
-            if let Some(n) = f.row(&row) {
-                act = Some(n + 1);
+    fn quit(&mut self, ui: &mut Ui) {
+        let mut act = 0;
+        panel(ui, "выход", false, |f| {
+            f.h2("Выход");
+            f.note("Выйти из игры?");
+            if f.button("Выйти") {
+                act = 1;
             }
             if f.button("Назад") {
-                act = Some(3);
+                act = 2;
             }
         });
-        if let Some(id) = hit {
-            self.selected = Some(id);
-            self.armed = false;
-        }
         match act {
-            Some(0) => self.show_new(None, false),
-            Some(1) => self.show_new(self.selected.clone(), false),
-            Some(2) => self.delete(),
-            Some(_) => self.back(),
-            None if play => self.play_selected(),
-            None => {}
-        }
-    }
-
-    fn new_world(&mut self, ui: &mut Ui) {
-        let (mut go, mut back) = (false, false);
-        let rename = self.renaming.is_some();
-        panel(ui, "новый мир", false, false, |f| {
-            f.h2(if rename { "Переименовать мир" } else { "Новый мир" });
-            go |= f.input("название", "Название", &mut self.name, "Новый мир");
-            if !rename {
-                if let Some(n) = f.select("сложность", "Сложность мира", "", &LEVELS, self.level) {
-                    self.level = n;
-                }
-                f.tight();
-                let modes = ["Выживание — блоки добываются", "Творчество — все блоки сразу"];
-                if let Some(n) = f.select("режим", "Режим", "", &modes, usize::from(self.creative)) {
-                    self.creative = n == 1;
-                }
-                f.tight();
-                go |= f.input("зерно", "Зерно мира (необязательно)", &mut self.seed, "случайное");
-            }
-            f.error(&self.error);
-            let name = if rename {
-                "Сохранить"
-            } else if self.for_server {
-                "Создать для сервера"
-            } else {
-                "Создать и играть"
-            };
-            go |= f.button_as("создать", name, &BUTTON);
-            back |= f.button("Назад");
-        });
-        if back {
-            self.back();
-        } else if go {
-            self.submit_new();
-        }
-    }
-
-    fn create(&mut self, ui: &mut Ui, desk: &mut Desk) {
-        let mut list: Vec<(String, String)> = self.worlds.iter().map(|w| (w.id.clone(), w.name.clone())).collect();
-        if !list.iter().any(|w| w.0 == HOST_WORLD) {
-            list.push((HOST_WORLD.into(), "Мир сервера".into()));
-        }
-        let names: Vec<&str> = list.iter().map(|w| w.1.as_str()).collect();
-        let at = list.iter().position(|w| w.0 == self.host_world).or(list.iter().position(|w| w.0 == HOST_WORLD)).unwrap_or(0);
-        self.host_world = list[at].0.clone();
-        let (mut go, mut new, mut back) = (false, false, false);
-        panel(ui, "сервер", false, false, |f| {
-            f.h2("Создать сервер");
-            f.note("Вы играете и одновременно держите сервер у себя. Друзья подключаются по адресу в вашей локальной сети.");
-            if let Some(n) = f.select("мир", "Мир", "", &names, at) {
-                self.host_world = list[n].0.clone();
-            }
-            go |= f.input("порт", "Порт (обычно 25565)", &mut self.port, "");
-            f.error(&self.error);
-            new |= f.button("Новый мир для сервера");
-            go |= f.button("Запустить сервер");
-            back |= f.button("Назад");
-        });
-        if back {
-            self.back();
-        } else if new {
-            self.show_new(None, true);
-        } else if go {
-            self.start_host(desk);
-        }
-    }
-
-    fn hosting(&mut self, ui: &mut Ui, desk: &mut Desk) {
-        let Some(h) = desk.hosting else {
-            self.show(Page::Main);
-            return;
-        };
-        let lan = h.addresses.iter().find(|a| a.kind == "локальная сеть");
-        let phone = lan
-            .map_or("нет адреса в локальной сети".into(), |a| format!("http://{}:{}", a.address, h.port));
-        let copy = self.copy_label(ui.now);
-        panel(ui, "сервер работает", true, false, |f| {
-            f.h2(&format!("Сервер работает на порту {}", h.port));
-            f.strong(&h.warnings.join(" "));
-            f.boxed("адреса", [12.0, 10.0], &INFO, |f| {
-                f.h3("Адреса этого компьютера");
-                f.space(2.0);
-                let mono = crate::ui::Font { mono: true, ..font(15.0, 700, CREAM, &[]) };
-                let small = font(12.0, 400, rgb(0xc8_c8c8), &[]);
-                let mut line = |address: String, note: String| {
-                    let [x, y, ..] = f.place(22.0);
-                    let size = f.ui.text([x, y + 1.0], &address, &mono);
-                    f.ui.text([x + size[0] + 10.0, y + 4.0], &note, &small);
-                };
-                for a in &h.addresses {
-                    line(format!("{}:{}", a.address, h.port), format!("{} · {}", a.kind, a.adapter));
-                }
-                if h.addresses.is_empty() {
-                    line(format!("127.0.0.1:{}", h.port), "нет сетевых адаптеров".into());
-                }
-            });
-            f.boxed("телефон", [12.0, 10.0], &INFO, |f| {
-                f.h3("С телефона в той же Wi‑Fi");
-                f.space(2.0);
-                f.note(&format!("Откройте в браузере телефона: {phone}"));
-            });
-            f.error(&self.host_message);
-            if !self.host_message.is_empty() && f.button_as("лог", copy, &BUTTON) {
-                self.orders.push(Order::CopyLog);
-            }
-            if f.button("Играть") {
-                self.orders.push(Order::EnterHost);
-            }
-            if f.button("Остановить сервер") {
-                self.orders.push(Order::StopHost);
-            }
-        });
-    }
-
-    fn connect_page(&mut self, ui: &mut Ui, desk: &mut Desk) {
-        let (mut go, mut back) = (None, false);
-        let mut forget = None;
-        let recent: Vec<String> = desk
-            .memory
-            .recent
-            .iter()
-            .map(|r| r.0.clone())
-            .filter(|a| parse_address(a).is_ok_and(|a| is_lan_host(&a.host)))
-            .collect();
-        let found = desk.found;
-        panel(ui, "подключиться", false, false, |f| {
-            f.h2("Подключиться");
-            if f.input("адрес", "Адрес сервера (IP:порт)", &mut self.address, "например 192.168.1.5:25565")
-            {
-                go = Some(self.address.text().to_owned());
-            }
-            f.error(&self.error);
-            if f.button("Подключиться") {
-                go = Some(self.address.text().to_owned());
-            }
-            f.h3("Игры в вашей сети");
-            for g in found.unwrap_or_default() {
-                let area = f.place(54.0);
-                let on = g.same;
-                let place = format!("{}:{}", g.address, g.port);
-                let mut info = format!("{place} · игроков {} из {}", g.players, g.max);
-                if !on {
-                    info += &format!(" · нужна версия {}", g.version);
-                    f.ui.fade(0.48);
-                }
-                let (hit, held) = forms::frame(f.ui, id(("игра", &g.id)), area, &Button { on, ..BUTTON });
-                let y = area[1] + if held { 2.0 } else { 0.0 };
-                let w = area[2] - 28.0;
-                f.ui.label([area[0] + 14.0, y + 9.0, w, 20.0], &g.name, &font(15.0, 700, BUTTON.color, PRESSED), To::Left);
-                f.ui.label([area[0] + 14.0, y + 29.0, w, 16.0], &info, &font(12.0, 400, BUTTON.color, PRESSED), To::Left);
-                if !on {
-                    f.ui.unfade();
-                }
-                if hit {
-                    go = Some(place);
-                }
-            }
-            match found {
-                None => f.note("Ищем…"),
-                Some([]) => f.note("Пока никого. Хозяин мира нажимает Esc → «Открыть для сети», и мир появится здесь."),
-                Some(_) => {}
-            }
-            if !recent.is_empty() {
-                f.h3("Недавние серверы");
-                for a in &recent {
-                    let [x, y, w, _] = f.place(38.0);
-                    let look = Button { height: 38.0, size: 15.0, mono: true, ..BUTTON };
-                    if forms::button(f.ui, id(("недавний", a)), [x, y, w - 42.0, 38.0], a, &look) {
-                        go = Some(a.clone());
-                    }
-                    let cross = Button { size: 20.0, ..BUTTON };
-                    if forms::button(f.ui, id(("убрать", a)), [x + w - 38.0, y, 38.0, 38.0], "×", &cross) {
-                        forget = Some(a.clone());
-                    }
-                    f.y -= 6.0;
-                }
-                f.y += 6.0;
-            }
-            f.note("Нужна та же локальная сеть, что у хозяина мира, или общая сеть Radmin VPN: тогда вводите его адрес 26.… вместе с портом.");
-            back |= f.button("Назад");
-        });
-        if let Some(a) = forget {
-            desk.memory.forget(&a);
-            self.changed = true;
-        }
-        if back {
-            self.back();
-        } else if let Some(a) = go {
-            self.address.set(&a);
-            self.connect(&a);
+            1 => self.orders.push(Order::Quit),
+            2 => self.back(),
+            _ => {}
         }
     }
 
@@ -931,27 +783,57 @@ impl Menu {
         let s = &mut desk.memory.settings;
         let was = s.clone();
         let mut act = 0;
-        let single = desk.game.as_ref().is_some_and(|g| g.single);
+        let single = desk.game.as_ref().is_some_and(|g| g.mine);
         let now = desk.game.as_ref().filter(|_| s.graphics == "auto").map_or(String::new(), |g| format!("сейчас {}", g.graphics));
+        let in_game = desk.game.is_some();
         let percent = |v: f64| format!("{}%", (v * 100.0).round());
         let find = |list: &[&str], v: &str| list.iter().position(|x| *x == v).unwrap_or(0);
-        panel(ui, "настройки", false, false, |f| {
+        panel(ui, "настройки", false, |f| {
             f.h2("Настройки");
+            if !in_game {
+                f.h3("Меню");
+                if let Some(n) = f.select("фон", "Фон", "", &["Закат", "Река", "Цветочный берег"], s.backdrop)
+                {
+                    s.backdrop = n;
+                }
+                if let Some(v) = f.slider("размытие", "Размытие", &format!("{} px", s.blur), (0.0, 10.0, 0.5), s.blur)
+                {
+                    s.blur = v;
+                }
+                if let Some(v) = f.slider("движение", "Движение фона", &format!("{} %", s.drift), (0.0, 5.0, 0.5), s.drift)
+                {
+                    s.drift = v;
+                }
+            }
+            f.h3("Звук");
+            for (name, title, v) in [
+                ("громкость", "Общая громкость", &mut s.volume),
+                ("музыка", "Музыка", &mut s.music),
+                ("блоки", "Блоки", &mut s.blocks),
+                ("окружение", "Окружение", &mut s.ambient),
+                ("игроки", "Игроки", &mut s.players),
+            ] {
+                let loud = if *v > 0.0 { percent(*v) } else { "без звука".into() };
+                if let Some(to) = f.slider(name, title, &loud, (0.0, 1.0, 0.05), *v) {
+                    *v = to;
+                }
+            }
+            f.h3("Игра");
             let far = format!("{} чанков ({} блоков)", s.radius, s.radius * 16);
-            if let Some(v) = f.slider("дальность", "Дальность прорисовки: ", &far, (3.0, 12.0, 1.0), s.radius.into())
+            if let Some(v) = f.slider("дальность", "Дальность прорисовки", &far, (3.0, 12.0, 1.0), s.radius.into())
             {
                 s.radius = v as i32;
             }
-            if let Some(v) = f.slider("мышь", "Чувствительность мыши: ", &percent(s.sensitivity), (0.2, 3.0, 0.05), s.sensitivity)
+            if let Some(v) = f.slider("мышь", "Чувствительность мыши", &percent(s.sensitivity), (0.2, 3.0, 0.05), s.sensitivity)
             {
                 s.sensitivity = v;
             }
             let rows = ["Авто (по замеру)", "Низкая", "Средняя", "Высокая"];
-            if let Some(n) = f.select("графика", "Графика ", &now, &rows, find(&GRAPHICS, s.graphics)) {
+            if let Some(n) = f.select("графика", "Графика", &now, &rows, find(&GRAPHICS, s.graphics)) {
                 s.graphics = GRAPHICS[n];
             }
             let size = format!("{}%", s.scale);
-            if let Some(v) = f.slider("размер", "Чёткость мира: ", &size, (50.0, 100.0, 5.0), s.scale.into()) {
+            if let Some(v) = f.slider("размер", "Чёткость мира", &size, (50.0, 100.0, 5.0), s.scale.into()) {
                 s.scale = v as i32;
             }
             const SKY: [&str; 3] = ["live", "simple", "off"];
@@ -963,24 +845,17 @@ impl Menu {
             if let Some(n) = f.select("карта", "Мини-карта", "", &rows, find(&MINIMAP, s.minimap)) {
                 s.minimap = MINIMAP[n];
             }
-            if let Some(v) = f.slider("окружение", "Окружение", "", (0.0, 1.0, 0.05), s.ambient) {
-                s.ambient = v;
-            }
             const RAIN: [f64; 3] = [1.0, 0.4, 0.0];
             let at = RAIN.iter().position(|r| *r == s.rain).unwrap_or(0);
             if let Some(n) = f.select("осадки", "Осадки", "", &["Обычные", "Экономные", "Без частиц"], at)
             {
                 s.rain = RAIN[n];
             }
-            let loud = if s.volume > 0.0 { percent(s.volume) } else { "без звука".into() };
-            if let Some(v) = f.slider("громкость", "Громкость: ", &loud, (0.0, 1.0, 0.05), s.volume) {
-                s.volume = v;
-            }
             if single && f.check("фокус", "Пауза при потере фокуса окна", s.pause_on_focus) {
                 s.pause_on_focus = !s.pause_on_focus;
             }
             let speed = format!("{}%", s.speed_effect);
-            if let Some(v) = f.slider("скорость", "Эффект скорости: ", &speed, (0.0, 100.0, 1.0), s.speed_effect.into())
+            if let Some(v) = f.slider("скорость", "Эффект скорости", &speed, (0.0, 100.0, 1.0), s.speed_effect.into())
             {
                 s.speed_effect = v as i32;
             }
@@ -991,14 +866,14 @@ impl Menu {
             let mut rows = vec!["Авто (отдельная, если есть)"];
             rows.extend(desk.cards.iter().map(|c| c.0.as_str()));
             let at = desk.cards.iter().position(|c| Some(c.1) == s.card).map_or(0, |i| i + 1);
-            if let Some(n) = f.select("видеокарта", "Видеокарта ", "после перезапуска игры", &rows, at)
+            if let Some(n) = f.select("видеокарта", "Видеокарта", "после перезапуска игры", &rows, at)
             {
                 s.card = n.checked_sub(1).map(|i| desk.cards[i].1);
             }
             // В Linux выбирать не из чего: там только Vulkan
             let rows = ["Авто", "Vulkan", "DirectX 12"];
             if cfg!(windows)
-                && let Some(n) = f.select("интерфейс", "Рисовать через ", "после перезапуска игры", &rows, find(&APIS, s.api))
+                && let Some(n) = f.select("интерфейс", "Рисовать через", "после перезапуска игры", &rows, find(&APIS, s.api))
             {
                 s.api = APIS[n];
             }
@@ -1006,7 +881,10 @@ impl Menu {
             if f.button("Управление") {
                 act = 1;
             }
-            if f.button("Готово") {
+            if !in_game && f.button("Проверить FPS") {
+                act = 3;
+            }
+            if f.button("Назад") {
                 act = 2;
             }
         });
@@ -1014,6 +892,7 @@ impl Menu {
         match act {
             1 => self.show(Page::Controls),
             2 => self.back(),
+            3 => self.orders.push(Order::Bench),
             _ => {}
         }
     }
@@ -1021,7 +900,7 @@ impl Menu {
     fn controls(&mut self, ui: &mut Ui, desk: &mut Desk) {
         let binds = &mut *desk.binds;
         let (mut ask, mut undo, mut act) = (None, None, 0);
-        panel(ui, "управление", true, false, |f| {
+        panel(ui, "управление", true, |f| {
             f.h2("Управление");
             f.note("Щёлкните по действию и нажмите новую клавишу или кнопку мыши. Справа — запасная клавиша.");
             f.note("F11 — полный экран");
@@ -1043,7 +922,7 @@ impl Menu {
             if f.button("Сбросить по умолчанию") {
                 act = 1;
             }
-            if f.button("Готово") {
+            if f.button("Назад") {
                 act = 2;
             }
         });
@@ -1088,7 +967,7 @@ impl Menu {
         let mut act = 0;
         let mut place = None;
         let name = if taken { "занята" } else { "клавиша" };
-        panel(ui, name, false, false, |f| {
+        panel(ui, name, false, |f| {
             let middle = |f: &mut Form, text: &str, font: crate::ui::Font| {
                 let h = f.ui.measure(text, &font, Some(f.w))[1];
                 let at = f.place(h);
@@ -1130,7 +1009,7 @@ impl Menu {
         let copy = self.copy_label(ui.now);
         let fps = desk.memory.settings.fps;
         let mut back = false;
-        panel(ui, "проверка", false, false, |f| {
+        panel(ui, "проверка", false, |f| {
             f.h2("Проверка FPS");
             let at = f.place(52.0);
             f.ui.label(at, &format!("{}", self.result.fps.round()), &font(52.0, 700, CREAM, &[]), To::Middle);
@@ -1167,7 +1046,7 @@ impl Menu {
         let mut back = false;
         let s = &self.status;
         let orders = &mut self.orders;
-        panel(ui, "состояние", false, false, |f| {
+        panel(ui, "состояние", false, |f| {
             const DEEP: &[Shadow] = &[(2.0, 2.0, rgb(0), 0.0)];
             let big = crate::ui::Font { line: 1.4, ..font(18.0, 400, CREAM, DEEP) };
             let h = f.ui.measure(&s.text, &big, Some(f.w))[1];
@@ -1193,77 +1072,6 @@ impl Menu {
             self.back();
         }
     }
-
-    fn pause(&mut self, ui: &mut Ui, desk: &mut Desk) {
-        let Some(g) = &desk.game else { return };
-        let mut settings = false;
-        let orders = &mut self.orders;
-        panel(ui, "пауза", false, true, |f| {
-            f.h2("Пауза");
-            if f.button("Продолжить") {
-                orders.push(Order::Resume);
-            }
-            settings |= f.button("Настройки");
-            if g.host || g.local {
-                let at = g.difficulty as usize;
-                if let Some(n) = f.select("сложность мира", "Сложность мира", "", &LEVELS, at) {
-                    orders.push(Order::Difficulty(Difficulty::ALL[n]));
-                }
-            }
-            if g.can_open && f.button("Открыть для сети") {
-                orders.push(Order::OpenLan);
-            }
-            f.note(&self.lan_note);
-            if !g.local && !g.players.is_empty() {
-                let look = Look::fill(rgba(0x17_2a23, 0.92)).edge(2.0, rgb(0x14_231e));
-                f.boxed("игроки", [8.0, 8.0], &look, |f| {
-                    let line = font(14.0, 400, CREAM, BLACK);
-                    for p in &g.players {
-                        let h = if g.host { 37.0 } else { 26.0 };
-                        let [x, y, w, _] = f.place(h);
-                        f.ui.fill([x, y, w, 1.0], rgba(0xea_deb9, 0.15));
-                        let room = if g.host { w - 110.0 } else { w };
-                        f.ui.label([x, y + 4.0, room, h - 7.0], &format!("{} · {} мс", p.nick, p.ping), &line, To::Left);
-                        let kick = Button { height: 30.0, size: 13.0, flat: true, ..BUTTON };
-                        if g.host
-                            && forms::button(f.ui, id(("выгнать", p.id)), [x + w - 86.0, y + 4.0, 86.0, 30.0], "Выгнать", &kick)
-                        {
-                            orders.push(Order::Kick(p.nick.clone()));
-                        }
-                    }
-                });
-            }
-            if f.button("Выйти в меню") {
-                orders.push(Order::Leave);
-            }
-        });
-        if settings {
-            self.from_game();
-        }
-    }
-}
-
-fn world_row(f: &mut Form, area: [f32; 4], chosen: bool, bright: bool, name: &str, about: &str) {
-    let b = Button { on: true, ..BUTTON };
-    let ui = &mut *f.ui;
-    let [x, y, w, h] = area;
-    if chosen {
-        ui.outline(area, 2.0, forms::GOLD, 0.0);
-        ui.rect(area, &Look::fill(rgba(0xef_c77b, 0.2)).edge(2.0, rgb(0x17_2b25)));
-        ui.bevel([x + 2.0, y + 2.0, w - 4.0, h - 4.0], ([2.0, 2.0], rgba(0xee_e0aa, 0.36)), ([2.0, 3.0], rgba(0x1a_2d22, 0.65)));
-    } else {
-        ui.fill([x, y + 2.0, w, h], rgba(0x0a_1714, 0.45));
-        if bright {
-            ui.outline(area, 2.0, forms::GOLD, 0.0);
-        }
-        let (from, to) = if bright { (0x82_965d, 0x5a_754c) } else { (0x66_875d, 0x46_6447) };
-        ui.rect(area, &Look::shade(rgb(from), rgb(to)).edge(2.0, rgb(0x17_2b25)));
-        ui.bevel([x + 2.0, y + 2.0, w - 4.0, h - 4.0], ([2.0, 2.0], rgba(0xee_e0aa, 0.36)), ([2.0, 3.0], rgba(0x1a_2d22, 0.65)));
-    }
-    ui.label([x + 14.0, y + 9.0, w - 28.0, 22.0], name, &font(16.0, 700, b.color, PRESSED), To::Left);
-    ui.fade(0.75);
-    ui.label([x + 14.0, y + 33.0, w - 28.0, 16.0], about, &font(12.0, 700, b.color, PRESSED), To::Left);
-    ui.unfade();
 }
 
 type Ask = Option<(&'static str, usize)>;
@@ -1299,11 +1107,8 @@ fn bind_row(f: &mut Form, binds: &Binds, name: &'static str, title: &str, ask: &
         }
         if key.is_none() {
             let t = ui.touch(me, area, true);
-            ui.rect(area, &Look::fill(rgba(0x12_231f, 0.6)).edge(2.0, rgb(0x17_2b25)));
-            ui.inset([at + 2.0, top + 2.0, side - 4.0, 28.0], 1.0, rgba(0xee_e0aa, 0.22), 0.0);
-            if t.hover || t.focus {
-                ui.outline(area, 2.0, forms::GOLD, 0.0);
-            }
+            let edge = if t.hover || t.focus { forms::GOLD } else { rgba(0x82_976a, 0.5) };
+            ui.rect(area, &Look::fill(rgba(0x0d_241d, 0.6)).edge(2.0, edge).round(5.0));
             ui.label([at + 6.0, top, side - 12.0, 32.0], &label, &font(size, 600, rgb(0xcf_d3b9), PRESSED), To::Middle);
             if t.click {
                 hit = Some(slot);
@@ -1314,7 +1119,7 @@ fn bind_row(f: &mut Form, binds: &Binds, name: &'static str, title: &str, ask: &
                 hit = Some(slot);
             }
             if changed {
-                ui.inset([at + 2.0, top + 2.0, side - 4.0, 28.0], 2.0, forms::GOLD, 0.0);
+                ui.inset(area, 2.0, forms::GOLD, 5.0);
             }
         }
         if slot == 1 {
@@ -1331,23 +1136,13 @@ fn bind_row(f: &mut Form, binds: &Binds, name: &'static str, title: &str, ask: &
     }
 }
 
-/// Тихий закат над ступенчатым лесом
-fn background(ui: &mut Ui) {
-    let [w, h] = ui.size;
-    // Небо: три перелива и резкая граница у земли
-    for (a, b, from, to) in [
-        (0.0, 0.42, 0x79_999a, 0xb4_a895),
-        (0.42, 0.59, 0xb4_a895, 0xd7_a46e),
-        (0.59, 0.6, 0xd7_a46e, 0x6f_8865),
-        (0.6, 1.0, 0x6f_8865, 0x38_5347),
-    ] {
-        ui.fill_between(h * a, h * b, rgb(from), rgb(to));
+/// Кривая хода из CSS: `cubic-bezier(x1, y1, x2, y2)`
+fn curve([x1, y1, x2, y2]: [f32; 4], t: f32) -> f32 {
+    let at = |a: f32, b: f32, k: f32| 3.0 * a * k * (1.0 - k).powi(2) + 3.0 * b * k * k * (1.0 - k) + k * k * k;
+    let (mut lo, mut hi) = (0.0, 1.0);
+    for _ in 0..20 {
+        let k = (lo + hi) / 2.0;
+        if at(x1, x2, k) < t { lo = k } else { hi = k }
     }
-    let (x, y) = (w * 0.76, h * 0.25);
-    ui.circle([x - 38.5, y - 38.5, 77.0, 77.0], &Look::fill(rgba(0xff_e0a2, 0.2)).round(38.5));
-    ui.circle([x - 22.5, y - 22.5, 45.0, 45.0], &Look::fill(rgba(0xff_e0a2, 0.94)).round(22.5));
-    ui.fill_between(0.0, h * 0.42, rgba(0x11_2124, 0.08), rgba(0x13_211f, 0.1));
-    ui.fill_between(h * 0.42, h, rgba(0x13_211f, 0.1), rgba(0x0c_1816, 0.72));
-    ui.steps(&FOREST, 0.5, &Look::fill(rgba(0x46_634f, 0.82)));
-    ui.steps(&NEAR_FOREST, 0.73, &Look::shade(rgba(0x30_4a3b, 0.78), rgba(0x20_3a32, 0.78)));
+    if t >= 1.0 { 1.0 } else { at(y1, y2, lo) }
 }

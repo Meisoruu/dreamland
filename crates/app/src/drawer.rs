@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use dreamland_art::shelf::{Cast, LinePoint};
+use dreamland_art::shelf::{Cast, LinePoint, Picture};
 use dreamland_client::crew::At;
 use dreamland_client::graphics::Level;
 use dreamland_client::hand;
@@ -29,6 +29,8 @@ const LOW_SUN: f64 = HEIGHT as f64 - 8.0;
 /// Размытие спросонья, точек интерфейса, и насколько всё ярче
 const BLUR: f64 = 18.0;
 const GLARE: f64 = 0.9;
+/// Мир под паузой: пять точек при 1080 в высоту
+const HAZE: f32 = 5.0 / 1080.0;
 
 /// Чанк, который уже на видеокарте
 struct Piece {
@@ -297,7 +299,7 @@ impl Drawer {
         }
         let settings = &shell.memory.settings;
         let quality = quality(shell.graphics.level(settings.graphics));
-        let dots = shell.ui.scale;
+        let (dots, haze) = (shell.ui.scale, shell.haze());
         let mut scene = Scene {
             view: nowhere(),
             quality: Quality { scale: settings.scale as f32 / 100.0, ..quality },
@@ -312,35 +314,48 @@ impl Drawer {
                 scene.view = self.view(s, dt, settings.clouds == "live");
                 let at = |p: dreamland_core::math::Point| DVec3::new(p.x, p.y, p.z);
                 scene.glows = s.glows.iter().map(|g| Glow { at: at(g.at), level: g.level, color: g.color }).collect();
-                scene.sight = s
-                    .wake
-                    .as_ref()
-                    .map(|w| w.sight())
-                    .filter(|w| w.blur > 0.01)
-                    .map(|w| ((w.blur * BLUR) as f32 * dots, (1.0 + w.glare * GLARE) as f32));
+                let wake = s.wake.as_ref().map(|w| w.sight()).filter(|w| w.blur > 0.01);
+                let (blur, light) = wake.map_or((0.0, 1.0), |w| ((w.blur * BLUR) as f32 * dots, (1.0 + w.glare * GLARE) as f32));
+                let blur = blur.max(haze * HAZE * size.1 as f32);
+                scene.sight = (blur > 0.0).then_some((blur, light));
                 let known: Vec<Item> = s.drops.list.values().map(|d| d.item).filter(|i| !s.drops.lift.contains_key(i)).collect();
                 for item in known {
                     let lift = self.props.lift(item);
                     s.drops.lift.insert(item, lift);
                 }
                 self.props.world(s, &mut self.cast, &mut self.lines);
-                let eye = s.camera.at;
-                shell.panel.lines(s, |a, b, color| {
-                    let point = |p: [f64; 3]| LinePoint {
-                        at: [p[0] - eye.x, p[1] - eye.y, p[2] - eye.z].map(|v| v as f32),
-                        color: [color[0] as f32, color[1] as f32, color[2] as f32, 0.8],
-                    };
-                    self.lines.extend([point(a), point(b)]);
-                });
-                self.props.hand(s, f64::from(size.0) / f64::from(size.1), &mut self.hand);
-                if let Some(p) = &shell.pack.portrait {
-                    self.props.portrait(s, p, &mut self.portrait);
+                if shell.open {
+                    self.lines.clear(); // под паузой нет ни контура блока, ни руки
+                } else {
+                    let eye = s.camera.at;
+                    shell.panel.lines(s, |a, b, color| {
+                        let point = |p: [f64; 3]| LinePoint {
+                            at: [p[0] - eye.x, p[1] - eye.y, p[2] - eye.z].map(|v| v as f32),
+                            color: [color[0] as f32, color[1] as f32, color[2] as f32, 0.8],
+                        };
+                        self.lines.extend([point(a), point(b)]);
+                    });
+                    self.props.hand(s, f64::from(size.0) / f64::from(size.1), &mut self.hand);
+                    if let Some(p) = &shell.pack.portrait {
+                        self.props.portrait(s, p, &mut self.portrait);
+                    }
                 }
             }
         }
         shell.meter.clouds = self.heavens.about();
         renderer.stock(gpu, &self.props.shelf);
         scene
+    }
+
+    /// Снять мир на память: тот же вид, но без руки, контура блока, надписей, меню и размытия
+    pub fn remember(&mut self, gpu: &Gpu, renderer: &mut Renderer, shell: &mut Shell, scene: &mut Scene, size: (u32, u32)) {
+        let sight = scene.sight.take();
+        let (hand, portrait) = (std::mem::take(&mut self.hand), std::mem::take(&mut self.portrait));
+        let (lines, quads) = (std::mem::take(&mut self.lines), std::mem::take(&mut shell.ui.paper.quads));
+        let dots = self.draw(gpu, renderer, shell, scene, size, |r, frame| r.picture(gpu, size, frame));
+        scene.sight = sight;
+        (self.hand, self.portrait, self.lines, shell.ui.paper.quads) = (hand, portrait, lines, quads);
+        shell.picture(dots.map(|pixels| Picture { width: size.0, height: size.1, pixels }));
     }
 
     /// Вид для сверки: только мир, небо и облака. Чанки вокруг уже собраны

@@ -47,7 +47,7 @@ await new Promise((ok) => wire.once('listening', ok));
 const hold = 'old js void (window.__game.input.locked = true)';
 const half = Math.PI / 2, note = path.join(dir, 'a.txt');
 fs.writeFileSync(note, `size 1280 800 1
-press Подключиться
+press ${client === 'new' ? 'Сетевая игра' : 'Подключиться'}
 wait 0.4
 type 127.0.0.1:${wire.address().port}
 key Enter

@@ -248,6 +248,22 @@ impl Game {
         true
     }
 
+    /// Доступ закрыт: гости выходят, а мир снова только хозяина
+    pub fn close_lan(&mut self, real: f64) {
+        self.real = real;
+        if self.local {
+            return;
+        }
+        self.local = true;
+        self.chores.retain(|c| !matches!(c.0, Chore::Players | Chore::Ping));
+        let guests: Vec<(i32, Conn)> = self.sessions.values().filter(|s| !s.local).map(|s| (s.id, s.conn)).collect();
+        for (id, conn) in guests {
+            self.reject(id, "kicked", "Хозяин закрыл доступ к миру.");
+            self.disconnect(conn, real);
+        }
+        self.do_chore(Chore::Players); // в списке у хозяина остался он один
+    }
+
     // --- Подключения ---
 
     pub fn connect(&mut self, conn: Conn, local: bool, real: f64) {

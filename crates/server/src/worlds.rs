@@ -91,8 +91,14 @@ pub struct WorldInfo {
     /// Мс с 1970 года
     pub created: f64,
     pub last_played: f64,
+    /// Без картинки для списка: она не часть прогресса
     pub size: u64,
+    /// Когда записана картинка, мс с 1970 года; 0 — её нет
+    pub preview: f64,
 }
+
+/// Картинка мира для списка: снимок при последнем выходе
+pub const PREVIEW: &str = "preview.png";
 
 /// Сведения о мире; None — это не мир
 pub fn info(root: &Path, id: &str) -> Option<WorldInfo> {
@@ -123,7 +129,13 @@ pub fn info(root: &Path, id: &str) -> Option<WorldInfo> {
         day: js::integer(&level["day"]).unwrap_or(0.0) as i64,
         created: meta["created"].as_f64().unwrap_or(touched),
         last_played: meta["lastPlayed"].as_f64().unwrap_or(touched),
-        size: files.filter_map(|f| f.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).sum(),
+        size: files
+            .filter(|f| f.file_name() != PREVIEW)
+            .filter_map(|f| f.metadata().ok())
+            .filter(|m| m.is_file())
+            .map(|m| m.len())
+            .sum(),
+        preview: changed_at(&dir.join(PREVIEW)).unwrap_or(0.0),
     })
 }
 

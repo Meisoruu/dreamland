@@ -3,9 +3,11 @@
 //! Смеситель повторяет узлы Web Audio, на которых звучала прежняя игра; сверка — `golden/audio.mjs`.
 
 pub mod bank;
+mod jukebox;
 pub mod mixer;
 mod out;
 pub mod palette;
+mod theme;
 
 pub use mixer::Cmd;
 pub use out::Sound;

@@ -678,6 +678,48 @@ fn chest_on_the_old_server() {
     drop(fs::remove_dir_all(root));
 }
 
+/// Один → открыл для сети → закрыл → снова один, и так дважды. Мир всё время тот же, хозяин не сдвинулся, гость узнаёт
+/// причину, а пауза останавливает время, только пока мир ничей больше
+#[test]
+fn opens_and_closes_for_the_net() {
+    let root = folder("lan");
+    let mut server = Server::start(Host::new(new_world(&root), Options { local: true, ..Options::default() })).unwrap();
+    let mut r = Robot::enter(Link::local(server.connect(), "Робот"), false);
+    let made = story(&mut r);
+    let (at, have) = (r.s.player.pos, r.count(made.1));
+    let goes = |r: &mut Robot| {
+        let t = r.s.time;
+        r.wait(0.6);
+        r.s.time - t > 0.3
+    };
+    r.tap("Escape");
+    assert!(r.s.paused && !goes(&mut r), "одиночный мир стоит на паузе");
+    for _ in 0..2 {
+        let port = server.open_lan(Open { host: std::net::Ipv4Addr::LOCALHOST, port: 0, name: None }).unwrap();
+        r.s.opened();
+        assert!(r.s.paused && goes(&mut r), "пока мир открыт, время идёт и на паузе");
+        let mut guest = Robot::enter(Link::net(address(port), "Гость", None), false);
+        r.until(5.0, "увидел гостя", |s| s.remotes.list.values().any(|p| p.nick == "Гость"));
+
+        let bye = server.close_lan().expect("мир был открыт");
+        r.s.closed();
+        guest.until(5.0, "узнал, что доступ закрыт", |s| s.ended.is_some());
+        let end = guest.s.ended.clone().unwrap();
+        assert_eq!((end.message.as_deref(), end.restart), (Some("Хозяин закрыл доступ к миру."), false));
+        bye.join().unwrap();
+        assert!(TcpStream::connect(("127.0.0.1", port)).is_err(), "порт свободен");
+        assert!(server.close_lan().is_none());
+        r.until(5.0, "гость пропал", |s| s.remotes.list.is_empty() && s.players.iter().all(|p| p.id == s.id));
+        assert!(r.s.ended.is_none() && r.s.paused && !goes(&mut r), "закрыли — мир снова стоит");
+    }
+    r.tap("Escape");
+    assert!(goes(&mut r));
+    returned(&r, made, at, have);
+    drop(r);
+    assert!(server.stop());
+    drop(fs::remove_dir_all(root));
+}
+
 #[test]
 fn kicked_for_good() {
     let root = folder("kick");

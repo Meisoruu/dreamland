@@ -12,6 +12,7 @@ dreamland-core.workspace = true
 libm.workspace = true
 bytemuck.workspace = true
 png.workspace = true
+zune-jpeg.workspace = true
 
 [dev-dependencies]
 flate2.workspace = true

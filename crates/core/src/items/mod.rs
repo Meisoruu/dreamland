@@ -333,6 +333,10 @@ fn build() -> List {
     items.push(Info::new("diamond", "Алмаз", STACK));
     items.push(blade("diamond_sword", "Алмазный меч", Tier::Diamond, STURDY, 8));
     items.extend(tools(Tier::Diamond, 8.0, STURDY, "Алмазн"));
+    items.push(Info::new("bear_hide", "Медвежья шкура", STACK));
+    // Не еда: сытости нет
+    let good = Some(Good { food: 0, saturation: 0, color: "#6e4031" });
+    items.push(Info { good, ..Info::new("poop", "Какашка", STACK) });
     let by_name = items.iter().enumerate().map(|(i, info)| (info.id.clone(), Item(i as u16))).collect();
     List { items, by_name }
 }
@@ -413,6 +417,9 @@ static DIGGING: LazyLock<[Digging; TABLE]> = LazyLock::new(|| {
             } else {
                 0.7
             };
+            if h.rug {
+                return Digging { hard: Some(0.3), ..none };
+            }
             return Digging { hard: Some(hard), tool: Some(if stone { Pickaxe } else { Axe }), ..none };
         }
         if let Some(&(_, hard, tool)) = base.iter().find(|b| b.0 == name) {

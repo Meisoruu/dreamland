@@ -93,7 +93,18 @@ fn shafts(at: vec2<i32>) -> vec3<f32> {
 }
 
 @fragment fn post_fragment(@builtin(position) place: vec4<f32>) -> @location(0) vec4<f32> {
-    let uv = place.xy / frame.screen;
+    var uv = place.xy / frame.screen;
+    if frame.swim > 0.0 {
+        // Всё плывёт волнами: вдоль и поперёк, с разной скоростью
+        let t = frame.time;
+        let wave = vec2(
+            sin(uv.y * 7.0 + t * 5.3) + 0.5 * sin(uv.y * 15.0 - t * 7.1),
+            sin(uv.x * 6.0 + t * 4.7) + 0.5 * sin(uv.x * 13.0 + t * 6.3),
+        );
+        // К краям волна слабеет: за кадром рисовать нечего
+        let edge = smoothstep(vec2(0.0), vec2(0.09), uv) * smoothstep(vec2(0.0), vec2(0.09), 1.0 - uv);
+        uv += wave * edge * vec2(0.026, 0.036) * frame.swim;
+    }
     let at = vec2<i32>(uv * frame.size);
     var c: vec3<f32>;
     if all(frame.size == frame.screen) {

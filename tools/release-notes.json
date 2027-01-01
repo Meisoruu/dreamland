@@ -1,5 +1,36 @@
 [
   {
+    "version": "2.7.0",
+    "en": [
+      "Bears now live in the forests, by day and by night. A bear that notices you roars first and then attacks with its paw and its jaws. There are none in a peaceful world.",
+      "A bear hide and wool make a rug at the workbench. Lay it on the floor or hang it on a wall.",
+      "Cows and bears leave droppings from time to time. They fertilize crops and saplings, and you can throw them: blocks stay splattered for ten seconds, and a hit to the head covers the screen for two seconds. They do no damage.",
+      "Almost every block has been redrawn: stone, ores, wood, things for the house and the farm, flowers. Turf and sand look the same as before.",
+      "Ice is now see-through and slippery.",
+      "You can swim in lava now. It is thick, it sets you on fire at the first touch, and inside it you cannot see farther than two blocks.",
+      "The azure crystal and the amethyst are gone from the creative inventory. In old worlds their places are empty.",
+      "The FPS test no longer gets stuck on slopes and trees. Its results cannot be compared with those of earlier versions.",
+      "A thrown egg now flies exactly where you are looking, even right after a quick turn. Grain, seeds and buckets are no longer \"chewed\" when you hold the right mouse button.",
+      "If the disk is busy when you leave a world, the game waits up to a minute for the last save. It used to give up after ten seconds.",
+      "Everyone in an online game needs 2.7.0: earlier versions cannot connect to it.",
+      "Once you have played a world in 2.7.0, do not open it in older versions: they do not know the new blocks."
+    ],
+    "ru": [
+      "В лесах появились медведи, днём и ночью. Заметив вас, медведь сначала ревёт, а потом бьёт лапой и кусает. В мирном мире их нет.",
+      "Из медвежьей шкуры и шерсти на верстаке получается ковёр. Его можно постелить на пол или повесить на стену.",
+      "Коровы и медведи иногда оставляют какашки. Ими удобряют посевы и саженцы, а ещё их можно бросать: на блоках на десять секунд остаётся след, а попадание в голову на две секунды залепляет экран. Урона нет.",
+      "Почти все блоки перерисованы: камень, руды, дерево, вещи для дома и фермы, цветы. Дёрн и песок прежние.",
+      "Лёд стал прозрачным и скользким.",
+      "В лаве теперь можно плавать. Она вязкая, поджигает от первого касания, а внутри видно не дальше двух блоков.",
+      "Из творческого набора убраны лазурный кристалл и аметист. В старых мирах на их месте пусто.",
+      "Проверка FPS больше не застревает на склонах и деревьях. Её результаты нельзя сравнивать с результатами прежних версий.",
+      "Брошенное яйцо летит точно туда, куда вы смотрите, даже сразу после резкого поворота. Зерно, семена и вёдра больше не «жуются», если держать правую кнопку мыши.",
+      "Если при выходе из мира диск занят, игра ждёт последнюю запись до минуты. Раньше она переставала ждать через десять секунд.",
+      "Для игры по сети у всех должна быть 2.7.0: прежние версии к ней не подключаются.",
+      "Мир, в котором вы играли в 2.7.0, не открывайте в старых версиях: они не знают новых блоков."
+    ]
+  },
+  {
     "version": "2.6.0",
     "en": [
       "Pickaxes now differ in what they can mine. A wooden one takes stone, coal and copper; a stone one also takes iron; iron and diamond ones take everything, including gold, diamonds and night ore.",

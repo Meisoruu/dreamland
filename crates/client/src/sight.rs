@@ -14,6 +14,8 @@ pub struct Sight {
     sides: [DVec3; 4],
     /// Куда смотрит, вправо и вверх
     pub turn: DQuat,
+    /// Половина угла вширь, радиан
+    half: f64,
 }
 
 impl Sight {
@@ -24,7 +26,11 @@ impl Sight {
         let (sy, cy) = half.sin_cos();
         let (sx, cx) = (half.tan() * aspect).atan().sin_cos();
         let sides = [[cx, 0.0, -sx], [-cx, 0.0, -sx], [0.0, cy, -sy], [0.0, -cy, -sy]];
-        Self { eye: c.at, sides: sides.map(|n| turn * DVec3::from_array(n)), turn }
+        Self { eye: c.at, sides: sides.map(|n| turn * DVec3::from_array(n)), turn, half: (half.tan() * aspect).atan() }
+    }
+
+    pub fn half_width(&self) -> f64 {
+        self.half
     }
 
     /// Видно ли шар такого радиуса

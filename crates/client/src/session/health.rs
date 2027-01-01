@@ -1,7 +1,7 @@
 //! Здоровье, вода, огонь, голод и жажда, смерть и возрождение, звуки своих шагов.
 
 use dreamland_core::blocks::shapes::{Blocks, wet_at};
-use dreamland_core::blocks::{CACTUS, CAMPFIRE_LIT, Id, is_lava, tables};
+use dreamland_core::blocks::{CACTUS, CAMPFIRE_LIT, Id, tables};
 use dreamland_core::config::{CACTUS_KNOCKBACK, eye_height};
 use dreamland_core::items::gear::fire_rules;
 use dreamland_core::items::using::{HpSync, boil_cancel, regen};
@@ -46,9 +46,15 @@ impl Session {
         let submerged = wet_at(&self.world, p.x, p.y + eyes, p.z);
         let wet = wet_at(&self.world, p.x, p.y + 0.1, p.z) || wet_at(&self.world, p.x, p.y + self.player.height() * 0.55, p.z);
         let gear = self.inv.gear();
-        let fire = (!gear.fireproof && self.player.touching_model(&self.world, CAMPFIRE_LIT).is_some())
-            || [0.05, 0.8, 1.4].iter().any(|d| is_lava(self.world.get(floor(p.x), floor(p.y + d), floor(p.z))));
-        let burn = self.burning.step(dt, fire, wet, &fire_rules(&gear, &SURVIVAL.fire));
+        let lava = self.player.touching_lava(&self.world);
+        let fire = lava || (!gear.fireproof && self.player.touching_model(&self.world, CAMPFIRE_LIT).is_some());
+        let rules = fire_rules(&gear, &SURVIVAL.fire);
+        if lava && !self.scorched {
+            self.burning.ignite(&rules);
+            self.play("sizzle", 1.0);
+        }
+        self.scorched = lava;
+        let burn = self.burning.step(dt, fire, wet, &rules);
         self.on_fire = burn.burning;
         if burn.extinguished {
             self.play("fizzle", 1.0);
@@ -148,7 +154,7 @@ impl Session {
         self.respawning = Some(0.0);
         self.close_window(); // вещи остаются на месте смерти
         self.fresh_air();
-        self.burning = Burning::default();
+        (self.burning, self.scorched) = (Burning::default(), false);
         self.on_fire = false;
         self.chat.say(format!("{reason}. Возрождение…"));
         self.hp = MAX_HP;
@@ -296,14 +302,14 @@ impl Session {
         if water && !was_water {
             self.play("splash", 1.0);
         }
-        if water && moved > 0.01 {
+        if (water || self.player.in_lava) && moved > 0.01 {
             self.swim += dt;
             if self.swim > 0.6 {
                 self.swim = 0.0;
-                self.play("swim", 1.0);
+                self.play("swim", if water { 1.0 } else { 0.4 });
             }
         }
-        if self.steps.walk(moved, ground && !fly && !water) {
+        if self.steps.walk(moved, ground && !fly && !water && !self.player.in_lava && !self.player.sliding) {
             let volume = if crouch { 0.35 } else { 1.0 };
             self.play_some(step(floor), volume * noise);
         }

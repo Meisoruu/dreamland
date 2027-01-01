@@ -16,7 +16,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use super::foe::Moment;
-use super::{bones, cow, crag, flock, foe, stock};
+use super::{bear, bones, cow, crag, flock, foe, stock};
 use crate::camera::Camera;
 use crate::creatures::{BeastNews, Foes, Herd};
 use crate::sight::Sight;
@@ -92,7 +92,7 @@ fn pictures_and_meshes_match() {
 #[test]
 fn foes_move_the_same_way() {
     let (old, g) = (golden(), unpack("foes.json.gz"));
-    for blow in Blow::ALL {
+    for blow in Blow::ALL.into_iter().filter(|b| b.kind() == Kind::Crag) {
         let (r, v) = (blow.rules(), &g["blows"][blow.key()]);
         let mine = [r.wind, r.contact, r.attack, r.recover, r.range, r.damage, r.push, r.arc];
         let names = ["wind", "contact", "attack", "recover", "range", "damage", "push", "arc"];
@@ -167,8 +167,65 @@ fn foes_move_the_same_way() {
             }
         }
     }
-    for blow in Blow::ALL {
+    for blow in Blow::ALL.into_iter().filter(|b| b.kind() == Kind::Crag) {
         assert!(blows.contains(&blow), "не снят приём {blow:?}");
+    }
+}
+
+/// Медведь прежней игры: те же времена ударов и те же места всех коробок, с переходами между движениями
+#[test]
+fn bears_move_the_same_way() {
+    let g = unpack("foes-bear.json.gz");
+    for blow in [Blow::Swipe, Blow::Bite] {
+        let (r, v) = (blow.rules(), &g["blows"][blow.key()]);
+        let mine = [r.wind, r.contact, r.attack, r.recover, r.range, r.damage];
+        assert_eq!(
+            mine.map(Some),
+            ["wind", "contact", "attack", "recover", "range", "damage"].map(|n| v[n].as_f64()),
+            "{blow:?}"
+        );
+    }
+    let c = Kind::Bear.species(false);
+    let (mut seen, mut compared) = (Vec::new(), 0);
+    for f in g["foes"].as_array().unwrap() {
+        let id = f["id"].as_i64().unwrap();
+        let mut rig = bear::Rig::new(id);
+        let parts = f["parts"].as_array().unwrap();
+        assert_eq!(parts.len(), rig.parts.len(), "сколько коробок");
+        for (p, want) in rig.parts.iter().zip(parts) {
+            let want = numbers(want);
+            near(&[p.light; 3], &want, 1.0, "цвет коробки");
+            assert_eq!((f64::from(u8::from(p.glow)), f64::from(p.tile)), (want[3], want[4]));
+        }
+        for (n, s) in f["steps"].as_array().unwrap().iter().enumerate() {
+            let v = |k: usize| s[k].as_f64().unwrap();
+            let m = Moment {
+                id,
+                at: DVec3::new(v(2), v(3), v(4)),
+                yaw: v(5),
+                state: State::find(s[8].as_str().unwrap()).unwrap(),
+                blow: s[13].as_str().and_then(Blow::find),
+                age: v(9),
+                flash: v(7),
+                fade: v(10),
+                hunts: v(11) != 0.0,
+                dt: v(0),
+                t: v(1),
+                speed: v(12),
+                phase: v(6),
+            };
+            let places = rig.pose(&m, c);
+            let Some(want) = s.get(14) else { continue };
+            seen.push((m.state, m.blow));
+            compared += 1;
+            for (k, (p, w)) in places.iter().zip(numbers(want).as_chunks::<12>().0).enumerate() {
+                matrix(p, w, 3.0, &format!("медведь №{id}, шаг {n}, {:?} {:?}, коробка {k}", m.state, m.blow));
+            }
+        }
+    }
+    assert!(compared > 60);
+    for blow in [Blow::Swipe, Blow::Bite] {
+        assert!(seen.contains(&(State::Attack, Some(blow))), "не снят удар {blow:?}");
     }
 }
 
@@ -330,7 +387,7 @@ fn dead_beasts_lie_still() {
 #[test]
 fn dead_foes_lie_still() {
     let sight = looking();
-    for kind in [Kind::Dusk, Kind::Rustle, Kind::Crag, Kind::Skeleton] {
+    for kind in Kind::ALL {
         let (mut foes, mut random) = (Foes::default(), Mulberry32::new(1));
         let (dt, mut fell, mut poses) = (1.0 / 60.0, None, Vec::new());
         let mut at = Point::new(-4.0, 0.0, 2.0);
@@ -381,8 +438,8 @@ fn dead_foes_lie_still() {
             }
         }
         if kind != Kind::Skeleton {
-            // Упал за 0,66 с; ноги и руки к этому времени успокоились
-            let (a, b) = (&poses[75], &poses[89]);
+            // Упал за 0,66 с; ноги и руки к этому времени успокоились. Медведь валится на бок дольше — 1,42 с
+            let (a, b) = (&poses[if kind == Kind::Bear { 86 } else { 75 }], &poses[89]);
             let most = a.iter().zip(b).map(|(a, b)| a.translation.distance(b.translation)).fold(0.0, f64::max);
             assert!(most < 2e-3, "{kind:?}: погибший шевелится, {most}");
         }
@@ -494,7 +551,7 @@ fn crag_blows_touch_the_ground() {
         let corner = |k: i32| DVec3::from_array([0, 1, 2].map(|a| f64::from(k >> a & 1) - 0.5));
         (0..8).map(|k| place.transform_point3(corner(k)).y).fold(f64::MAX, f64::min)
     };
-    for blow in Blow::ALL {
+    for blow in Blow::ALL.into_iter().filter(|b| b.kind() == Kind::Crag) {
         let a = blow.rules();
         for (state, time) in [(State::PrepareAttack, a.wind), (State::Attack, a.attack), (State::Recovery, a.recover)] {
             (m.state, m.blow) = (state, Some(blow));

@@ -294,6 +294,7 @@ static TOOLS: LazyLock<HashMap<&'static str, Tool>> = LazyLock::new(|| {
         "diamond_hoe" like "stone_hoe",
         "diamond_sword" like "stone_sword"
     );
+    out.insert("poop", crate::poop::tool());
     out
 });
 

@@ -14,6 +14,7 @@ use crate::effects::SMOULDER;
 use crate::gauge::Gauge;
 use crate::link::Status;
 use crate::particles::Kind;
+use crate::poop::Lump;
 use crate::sounds::{broken, fade, place, step};
 
 /// Дальше листья падают молча
@@ -55,6 +56,24 @@ impl Session {
             }
             FromServer::Sleep { total, list } => self.on_sleep(total, &list),
             FromServer::Egg { at, speed } => self.fx.egg(at, speed),
+            FromServer::Poop { at, speed } => {
+                self.fx.poops.push(Lump { at, speed, t: 0.0 });
+                self.hear(Some("toss"), 0.6, at);
+            }
+            FromServer::Splat { at, face } => {
+                self.fx.mess(at, &mut self.random);
+                self.fx.splat(at, face);
+                self.hear(Some("splash"), 0.5, at);
+                self.hear(Some("step:snow"), 1.0, at);
+            }
+            FromServer::PoopHit { id, head, at } => {
+                self.fx.mess(at, &mut self.random);
+                self.hear(Some("splash"), 0.7, at);
+                self.hear(Some("step:snow"), 1.0, at);
+                if id == self.id && head && !self.dead() {
+                    self.smear = Some(0.0);
+                }
+            }
             FromServer::Season { n, on, weather } => {
                 (self.season.food, self.season.on, self.season.weather) = (n, on, weather);
             }
@@ -250,6 +269,7 @@ impl Session {
             return;
         }
         match name {
+            "plop" => self.hear(Some("step:snow"), 0.8, at),
             "shell" => {
                 self.puff(Kind::Dust, Point::new(at.x, at.y + 0.5, at.z), 5);
                 self.fx.over(cell, false, &mut self.random);
@@ -377,6 +397,7 @@ impl Session {
         self.player.vel = Point::default();
         self.player.fly_allowed = w.fly;
         self.respawning = None;
+        self.smear = None;
         self.graves.clear();
         self.creative = w.creative;
         self.seq = 0;

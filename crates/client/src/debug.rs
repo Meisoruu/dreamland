@@ -280,7 +280,7 @@ impl Default for Panel {
     }
 }
 
-const FOES: [Kind; 4] = [Kind::Dusk, Kind::Rustle, Kind::Crag, Kind::Skeleton];
+const FOES: [Kind; 5] = Kind::ALL;
 const INK: [u8; 4] = rgb(0xee_eeee);
 const DIM: [u8; 4] = rgb(0x99_aaaa);
 const TEXT: Font = Font { line: 1.5, ..font(13.0, 400, INK, &[]) };

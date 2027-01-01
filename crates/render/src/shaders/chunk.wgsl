@@ -368,12 +368,16 @@ fn calm(shore: f32) -> f32 {
     return 1.0 - smoothstep(0.04, 0.5, shore);
 }
 
-@vertex fn water_vertex(@builtin(vertex_index) vertex: u32) -> Water {
+@vertex fn water_vertex(@builtin(vertex_index) vertex: u32) -> Water { return liquid(vertex, false); }
+@vertex fn ice_vertex(@builtin(vertex_index) vertex: u32) -> Water { return liquid(vertex, true); }
+
+/// Вода и лёд лежат в одном списке, рисуются порознь
+fn liquid(vertex: u32, ice: bool) -> Water {
     let p = place(vertex);
     let more = quads[p.quad * 3u + 2u];
     var out: Water;
     out.clip = vec4(0.0, 0.0, 0.0, 1.0);
-    if more.y == 0xffffffffu { return out; }
+    if more.y == 0xffffffffu || ((more.y & 1023u) == TILE_ICE) != ice { return out; }
     let q = free(p.quad, p.corner);
     let aux = vec2(byte(more.x, p.corner), byte(more.z, p.corner)) / 255.0;
     let w = in_world(p.chunk, q.at);
@@ -394,14 +398,63 @@ fn calm(shore: f32) -> f32 {
     return out;
 }
 
+/// Цвет воды по её глубине и насколько она закрывает дно
+fn water_body(deep: f32) -> vec4<f32> {
+    return vec4(mix(vec3(0.026, 0.46, 0.48), vec3(0.009, 0.118, 0.255), deep), mix(0.35, 0.94, deep));
+}
+
+/// Лёд: белые прожилки плотные, между ними видно насквозь. Сверху сквозь него ещё и темнеет вода
+@fragment fn ice_fragment(v: Water) -> @location(0) vec4<f32> {
+    let dist = length(v.at);
+    let to_eye = -v.at / max(dist, 1e-4);
+    let n = v.normal;
+    // Плитка в каждой клетке повёрнута по-своему: трещины не складываются в узор
+    let cell = frame.chunk.xyx * 16 * vec3(1, 1, 0) + vec3<i32>(floor((v.at + frame.eye - v.normal * 0.01).xzy));
+    let h = u32(random(bitcast<vec2<u32>>(cell.xy + cell.z * vec2(31, 17))) * 64.0);
+    var uv = select(v.uv, v.uv.yx, (h & 1u) != 0u);
+    uv = select(uv, 1.0 - uv, vec2((h & 2u) != 0u, (h & 4u) != 0u));
+    // Трещина — в одной клетке из восьми; в остальных почти ровный лёд: один рисунок в каждой клетке похож на обои
+    var texture = texel(uv, TILE_ICE).rgb;
+    texture = select(mix(vec3(0.39, 0.655, 0.865), min(texture, vec3(0.43, 0.69, 0.88)), 0.3), min(texture, vec3(0.74, 0.89, 0.97)), h < 8u);
+    // Мутные пятна на несколько блоков, точками той же величины, что у плитки
+    let spot = (floor((v.at + frame.eye).xzy * TILE_PX - v.normal.xzy * 0.1) + 0.5) / (TILE_PX * 4.0);
+    let q = spot.xy + spot.z * vec2(0.7, 1.3);
+    let knot = floor(q);
+    let t = smoothstep(vec2(0.0), vec2(1.0), q - knot);
+    let k = bitcast<vec2<u32>>(vec2<i32>(knot) + frame.chunk * 4);
+    let low = mix(random(k), random(k + vec2(1u, 0u)), t.x);
+    let frost = smoothstep(0.35, 0.9, mix(low, mix(random(k + vec2(0u, 1u)), random(k + vec2(1u, 1u)), t.x), t.y));
+    texture = mix(texture, vec3(0.78, 0.9, 1.0), 0.12 + 0.3 * frost);
+    let light = max(frame.light * sky_bright(v.light.x), block_light(v.light.y, v.at));
+    let vein = max(smoothstep(0.55, 0.9, texture.r), 0.55 * frost);
+    // Снизу лёд светится: солнце проходит насквозь
+    var body = texture * light * select(v.light.z, 1.0, n.y < -0.5);
+    body *= mix(vec3(1.0), vec3(0.55, 0.88, 1.0), frame.under);
+    var alpha = mix(select(0.52, 0.42, n.y < -0.5), 0.86, vein);
+    if n.y > 0.5 {
+        let water = water_body(smoothstep(0.0, 0.75, v.aux.x));
+        let share = (1.0 - alpha) * water.a * smoothstep(0.0, 0.06, v.aux.x);
+        body = (body * alpha + water.rgb * light * share) / (alpha + share);
+        alpha += share;
+        let fresnel = 0.03 + 0.5 * pow(max(1.0 - clamp(dot(n, to_eye), 0.0, 1.0), 1e-5), 3.0);
+        let r = reflect(-to_eye, n);
+        let spec = max(dot(r, frame.sun), 1e-5);
+        let glint = pow(spec, 90.0) * 0.5 * frame.sun_visible * smoothstep(6.0, 13.0, v.light.x);
+        body = mix(body, linear(sky_color(r)) * smoothstep(1.0, 12.0, v.light.x), fresnel) + linear(frame.sun_color) * glint;
+        alpha = mix(alpha, 1.0, fresnel);
+    }
+    let air = fog(v.at, dist);
+    return vec4(seen(mix(aerial(body, dist, 1.0), air.rgb, air.a)), alpha);
+}
+
 @fragment fn water_fragment(v: Water, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let dist = length(v.at);
     let to_eye = -v.at / max(dist, 1e-4);
     var n = select(-v.normal, v.normal, dot(v.normal, to_eye) >= 0.0);
-    let deep = smoothstep(0.0, 0.75, v.aux.x);
+    let water = water_body(smoothstep(0.0, 0.75, v.aux.x));
     let light = max(frame.light * sky_bright(v.light.x), block_light(v.light.y, v.at));
-    var body = mix(vec3(0.026, 0.46, 0.48), vec3(0.009, 0.118, 0.255), deep) * v.light.z * light * (0.92 + texel(v.uv, v.tile & 1023u).b * 0.17);
-    var alpha = mix(0.35, 0.94, deep);
+    var body = water.rgb * v.light.z * light * (0.92 + texel(v.uv, v.tile & 1023u).b * 0.17);
+    var alpha = water.a;
     if !front {
         body *= 0.85;
         alpha = 0.66;

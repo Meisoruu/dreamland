@@ -30,7 +30,7 @@ pub const MAX_HP: i32 = 20;
 const BOIL_MAX: f64 = 120.0;
 /// Музыка, которую может включить сервер
 const MUSIC: [&str; 1] = ["start"];
-const FARM_FX: [&str; 6] = ["grow", "hoe", "water", "love", "shell", "thunder"];
+const FARM_FX: [&str; 7] = ["grow", "hoe", "water", "love", "shell", "thunder", "plop"];
 const HOME_FX: [&str; 7] = ["door", "gate", "open", "close", "shear", "transfer", "barrel"];
 /// Дольше ни один костёр не горит, с: остальное в сообщении — ошибка
 const BURN_MAX: f64 = 86_400.0;
@@ -111,7 +111,7 @@ pub struct Enemy {
     pub id: i64,
     pub kind: Kind,
     pub armed: bool,
-    /// Каким приёмом бьёт Камнеспин
+    /// Каким приёмом бьёт Камнеспин или медведь
     pub blow: Option<Blow>,
     pub at: Point,
     pub yaw: f64,
@@ -212,6 +212,22 @@ pub enum FromServer {
     Egg {
         at: Point,
         speed: Point,
+    },
+    /// Какашка полетела. Этого и двух следующих сообщений прежние версии не знают и пропускают их
+    Poop {
+        at: Point,
+        speed: Point,
+    },
+    /// Шлёпнулась о блок. Грань: −X, +X, −Y, +Y, −Z, +Z
+    Splat {
+        at: Point,
+        face: usize,
+    },
+    /// Попала в игрока
+    PoopHit {
+        id: i64,
+        head: bool,
+        at: Point,
     },
     /// Погода 0…5 и сила осадков
     Season {
@@ -360,7 +376,7 @@ fn enemy(e: &Value, armed: &[i64], blows: &[(i64, Blow)]) -> Option<Enemy> {
         id,
         kind,
         armed: kind == Kind::Skeleton && armed.contains(&id),
-        blow: blows.iter().find(|b| kind == Kind::Crag && b.0 == id).map(|b| b.1),
+        blow: blows.iter().find(|b| b.1.kind() == kind && b.0 == id).map(|b| b.1),
         at: point(&a[2], &a[3], &a[4])?,
         yaw: a[5].as_f64()?,
         // Незнакомое состояние — из версии новее: существо просто стоит или идёт
@@ -525,6 +541,9 @@ impl FromServer {
                     .collect(),
             },
             "egg" => Self::Egg { at: place(m)?, speed: Point::new(m["vx"].as_f64()?, m["vy"].as_f64()?, m["vz"].as_f64()?) },
+            "poop" => Self::Poop { at: place(m)?, speed: Point::new(m["vx"].as_f64()?, m["vy"].as_f64()?, m["vz"].as_f64()?) },
+            "splat" => Self::Splat { at: place(m)?, face: small(&m["face"], 0, 5)? as usize },
+            "poopHit" => Self::PoopHit { id: id()?, head: flag(&m["head"]), at: place(m)? },
             "season" => Self::Season {
                 weather: small(&m["weather"], 0, 5)? as u8,
                 n: int(&m["n"])?.clamp(0, 20) as i32,
@@ -686,6 +705,13 @@ impl FromServer {
             }
             Self::Egg { at: p, speed: v } => {
                 ("egg", json!({ "x": n(p.x), "y": n(p.y), "z": n(p.z), "vx": n(v.x), "vy": n(v.y), "vz": n(v.z), "t": 0 }))
+            }
+            Self::Poop { at: p, speed: v } => {
+                ("poop", json!({ "x": n(p.x), "y": n(p.y), "z": n(p.z), "vx": n(v.x), "vy": n(v.y), "vz": n(v.z) }))
+            }
+            Self::Splat { at: p, face } => ("splat", json!({ "x": n(p.x), "y": n(p.y), "z": n(p.z), "face": face })),
+            Self::PoopHit { id, head, at: p } => {
+                ("poopHit", json!({ "id": id, "head": head, "x": n(p.x), "y": n(p.y), "z": n(p.z) }))
             }
             Self::Season { n, on, weather } => ("season", json!({ "n": n, "on": on, "weather": weather })),
             Self::FarmFx(p, name) => ("farmFx", json!({ "p": p, "name": name })),

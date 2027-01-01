@@ -22,7 +22,7 @@ pub(super) fn pack(e: &Dropped) -> Drop {
 }
 
 impl Game {
-    fn spawn_thing(&mut self, st: Stack, at: Point, v: Point, delay: f64) {
+    pub(super) fn spawn_thing(&mut self, st: Stack, at: Point, v: Point, delay: f64) {
         let e = pack(self.drops.spawn(self.clock.now() / 1000.0, st, at, v, delay));
         self.around(at.x, at.z, None, FromServer::Items(vec![e]));
     }

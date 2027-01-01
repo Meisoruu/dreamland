@@ -6,9 +6,13 @@ use dreamland_core::config::eye_height;
 use dreamland_core::items::{Item, Stack};
 use dreamland_core::math::{Mulberry32, Point, cos, floor, hypot, sin};
 use dreamland_core::mobs::sheep::faces::Face;
-use dreamland_core::mobs::sheep::{Lead, Sheep, Watcher, stand_at};
+use dreamland_core::mobs::sheep::{Lead, Sheep, State, Watcher, stand_at};
 
+use crate::poop::{AGAIN, FIRST};
 use crate::sheep::{Animal, Flock, MAX};
+
+/// Поднимает хвост — и через столько секунд падает
+const STRAIN: f64 = 0.5;
 
 /// Брошенное яйцо
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -32,6 +36,11 @@ pub enum Effect {
         give: Option<&'static str>,
     },
     Drop([i32; 3], Stack),
+    /// Из коровы вышла какашка: откуда и с какой скоростью
+    Dung {
+        at: Point,
+        speed: Point,
+    },
     /// Мир пора записать
     Dirty,
 }
@@ -65,6 +74,8 @@ pub struct Stock {
     pub eggs: Vec<Egg>,
     serial: i32,
     queue: f64,
+    /// Коровы, которые уже тужатся, и сколько им осталось, с
+    strain: Vec<(i32, f64)>,
 }
 
 /// Чем кормить: куриц — семенами, остальных — пшеницей
@@ -169,12 +180,21 @@ impl Stock {
                 self.eggs.remove(i);
             }
         }
+        self.strain.retain_mut(|(id, left)| {
+            *left -= dt;
+            if *left <= 0.0
+                && let Some(a) = barn.flock.get(*id)
+            {
+                barn.out.push(relieve(&a.body, barn.world));
+            }
+            *left > 0.0
+        });
         self.queue -= dt;
         if self.queue > 0.0 {
             return;
         }
         self.queue = 0.4;
-        let active = ready(barn, players);
+        let active = ready(barn, players, &mut self.strain);
         let feeders: Vec<[i32; 3]> = barn
             .troughs
             .iter()
@@ -217,9 +237,19 @@ fn fly(egg: &mut Egg, barn: &mut Barn<'_, impl World + ?Sized>, dt: f64) -> bool
     false
 }
 
-/// Кто рядом с игроками: подрастает, несёт яйца. Возвращает номера
-fn ready(barn: &mut Barn<'_, impl World + ?Sized>, players: &[Watcher]) -> Vec<i32> {
-    let now = barn.clock;
+/// Какашка выходит сзади, под хвостом, и падает за корову. Зад упёрся в стену — падает под ней самой
+fn relieve(b: &Sheep, w: &(impl World + ?Sized)) -> Effect {
+    let (h, s, c) = (b.hitbox(), sin(b.yaw), cos(b.yaw));
+    let back = |far: f64| Point::new(b.x + s * far, b.y + h.y[1] * 0.62, b.z + c * far);
+    let at = back(h.z[1] + 0.05);
+    let free = tables().solid[w.at(at.x, at.y, at.z) as usize] == 0;
+    Effect::Dung { at: if free { at } else { back(0.0) }, speed: Point::new(s * 0.5, 0.0, c * 0.5) }
+}
+
+/// Кто рядом с игроками: подрастает, несёт яйца, испражняется. Возвращает номера
+fn ready(barn: &mut Barn<'_, impl World + ?Sized>, players: &[Watcher], strain: &mut Vec<(i32, f64)>) -> Vec<i32> {
+    let (now, classic) = (barn.clock, barn.flock.classic);
+    let after = |r: f64, (a, b): (f64, f64)| now + a + r * (b - a);
     let mut active = Vec::new();
     for i in 0..barn.flock.list.len() {
         let a = &mut barn.flock.list[i];
@@ -237,6 +267,15 @@ fn ready(barn: &mut Barn<'_, impl World + ?Sized>, players: &[Watcher]) -> Vec<i
                 a.lay = Some(now + 180.0 + barn.random.next() * 180.0);
                 barn.flock.set_state(id, "crouch", None, barn.random);
                 barn.out.push(Effect::Drop(cell(at), Stack::of("egg", 1)));
+            }
+        } else if !classic && a.body.kind == 1 && a.body.young == 0 {
+            // В прежней игре коровы этого не умели
+            let due = *a.dung.get_or_insert_with(|| after(barn.random.next(), FIRST));
+            let stands = !matches!(a.body.state, State::Sleep | State::Flee) && a.body.hurt_t <= 0.0;
+            if due <= now && stands {
+                a.dung = Some(after(barn.random.next(), AGAIN));
+                barn.flock.set_state(id, "crouch", None, barn.random);
+                strain.push((id, STRAIN));
             }
         }
         active.push(id);

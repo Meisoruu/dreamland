@@ -6,7 +6,7 @@ use dreamland_core::blocks::{Id, is_campfire, is_model_item, roots, tables};
 use dreamland_core::items::{Item, ToolKind};
 
 use crate::drawings::{self as d, Ink};
-use crate::models::{Tool, tool};
+use crate::models::{Tool, read_png, tool};
 use crate::shelf::Picture;
 use crate::{TILE_PX, tile_pixels};
 
@@ -281,6 +281,12 @@ fn flat(item: Item) -> Sheet {
         s.rows(d::COAL.0, d::COAL.1, 0);
     } else if let Some(good) = info.good.map(|g| g.color).or_else(|| color_of(id)) {
         farm(&mut s, id, good);
+    } else if id == "bear_hide" {
+        // Нарисована в Blockbench: art/bear-rug.bbmodel
+        let art = read_png(include_bytes!("../data/bear_hide.png")).expect("картинка шкуры");
+        for (i, c) in art.pixels.as_chunks::<4>().0.iter().enumerate().filter(|(_, c)| c[3] > 0) {
+            s.rect((i % FLAT) as i32, (i / FLAT) as i32, 1, 1, *c);
+        }
     } else if id == "shears" {
         s.rows(d::SHEARS.0, d::SHEARS.1, 1);
     } else {
@@ -384,7 +390,7 @@ fn home(id: Id, side: usize) -> Sheet {
             parts.push(Part {
                 b,
                 tiles: if own { [m.tiles[1], m.tiles[5], m.tiles[3]] } else { [m.tiles[0], m.tiles[0], m.tiles[3]] },
-                shift: m.block_uv,
+                shift: m.block_uv.map(|o| [o[0], o[1] - dy, o[2] - dz]),
                 order: x + xx + (z + zz) * 1.4 + y + yy + low,
             });
         }
@@ -395,13 +401,15 @@ fn home(id: Id, side: usize) -> Sheet {
         add(top, 16.0, 0.0);
     }
     add(if item == "fence" { variant(item, 0, 10).unwrap_or(id) } else { id }, 0.0, 0.0);
-    if item == "bed" {
+    if item == "bed" || item == "bear_rug" {
         add(variant(item, 0, 1).unwrap_or(id), 0.0, -16.0);
     }
     if item == "door" {
         add(variant(item, 0, 1).unwrap_or(id), 16.0, 0.0);
     }
-    let project = |[x, y, z]: [f64; 3]| [x * 0.89 - z * 0.54, (x * 0.54 + z * 0.89) * 0.45 - y * 0.9];
+    // На ковёр смотрим почти сверху: сбоку от него видна одна полоска
+    let (lie, rise) = if item == "bear_rug" { (0.85, 0.53) } else { (0.45, 0.9) };
+    let project = |[x, y, z]: [f64; 3]| [x * 0.89 - z * 0.54, (x * 0.54 + z * 0.89) * lie - y * rise];
     let (mut min, mut max) = ([f64::MAX; 2], [f64::MIN; 2]);
     for p in &parts {
         for k in 0..8 {

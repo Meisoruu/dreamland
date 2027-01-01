@@ -24,11 +24,13 @@ const version = /^version = "([^"]+)"/m.exec(git(ROOT, ['show', 'HEAD:Cargo.toml
 const headers = { accept: 'application/vnd.github+json', 'user-agent': 'dreamland-release' };
 
 // Рабочие заметки и замеры остаются дома; из прежней игры нужны клиент для телефона и лаунчер
-const NOTES = ['README.md', 'STATUS.md', 'PARITY.md', 'SHA256SUMS'];
+const NOTES = ['ПРАВИЛА-ПАТЧНОУТОВ.txt', 'README.md', 'STATUS.md', 'PARITY.md', 'SHA256SUMS'];
+// В assets лежат заготовки, которых в игре ещё нет
+const HOME = ['golden/bench/', 'assets/'];
 const OLD = ['game/', 'launcher/', 'build/', 'tools/make-icon.mjs', 'LICENSE', 'package.json', 'package-lock.json'];
 const THREE = ['build/three.module.js', 'LICENSE', 'package.json', 'README.md'].map((f) => `node_modules/three/${f}`);
 const wanted = (file) => {
-  if (!file.startsWith('reference/')) return !NOTES.includes(file) && !file.startsWith('golden/bench/');
+  if (!file.startsWith('reference/')) return !NOTES.includes(file) && !HOME.some((p) => file.startsWith(p));
   const old = file.slice('reference/'.length);
   return OLD.some((p) => (p.endsWith('/') ? old.startsWith(p) : old === p)) || THREE.includes(old);
 };

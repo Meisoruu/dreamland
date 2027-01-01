@@ -13,6 +13,7 @@ use crate::binds::Binds;
 use crate::chat::{FADE_AFTER, Voice};
 use crate::dial::{Dial, SKULL};
 use crate::gauge;
+use crate::poop;
 use crate::session::{BAR, Flash, Hold, MAX_HP, Session, Stage};
 use crate::ui::{Area, Font, Look, Shadow, To, Ui, font, id, piece, rgb, rgba};
 use crate::wake;
@@ -267,6 +268,21 @@ fn lit(item: Item, side: u32, light: [f32; 3]) -> Picture {
     p
 }
 
+/// Какашка попала в лицо: весь экран в ней. Качается вместе с миром и медленно сползает
+fn smear(ui: &mut Ui, t: f64) {
+    let Some(p) = ui.stored("какашка", [160, 90], |_, _| dreamland_art::poop::screen()) else { return };
+    let [w, h] = ui.size;
+    let (k, t) = (poop::sway(t) as f32, t as f32);
+    let x = (t * 5.2).sin() * 0.04 * k - 0.1;
+    let y = (t * 7.3).sin() * 0.03 * k - 0.1 + 0.015 * t * t;
+    // Шлепок: в первый миг крупнее
+    let big = 1.2 + 0.25 * (1.0 - t / 0.1).max(0.0);
+    let off = (big - 1.2) / 2.0;
+    ui.fade(poop::smear(f64::from(t)) as f32);
+    ui.picture(p, [(x - off) * w, (y - off) * h, big * w, big * h], true);
+    ui.unfade();
+}
+
 impl Hud {
     pub fn new() -> Self {
         Self::default()
@@ -336,6 +352,9 @@ impl Hud {
         }
         if let Some(text) = s.lost_text() {
             net_status(ui, &text);
+        }
+        if let Some(t) = s.smear {
+            smear(ui, t);
         }
         if let Some(text) = &self.debug {
             debug(ui, text);

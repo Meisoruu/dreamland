@@ -1,9 +1,10 @@
 // Столкновения и луч для каждого блока → golden/shapes.bin.gz. Запросы строит одно и то же зерно с обеих сторон.
-import { mulberry32, Numbers, use } from './lib.mjs';
+import { GONE, mulberry32, Numbers, use } from './lib.mjs';
 const B = await use('blocks.js'), S = await use('block-shapes.js');
 const r = mulberry32(77), out = new Numbers();
 const near = () => r() * 3 - 1;
-for (const { id } of B.BLOCKS) {
+for (const { id, name } of B.BLOCKS) {
+  if (GONE.includes(name)) continue;
   out.push(S.blockIntersectsAabb(id, 0, 0, 0), S.blockCollisionBoxes(id, 3, 4, 5).length);
   for (const b of S.blockCollisionBoxes(id, 3, 4, 5)) out.push(...b);
   for (let k = 0; k < 40; k++) {

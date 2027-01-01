@@ -1,4 +1,4 @@
-//! Свет 0…14: от неба и от блоков — два отдельных канала. Свет теряет 1 за блок, листва и вода гасят ещё,
+//! Свет 0…14: от неба и от блоков — два отдельных канала. Свет теряет 1 за блок, листва, вода и лёд гасят ещё,
 //! сплошной блок останавливает.
 //!
 //! Считается в объёме 3×3 чанка вокруг собираемого: свет заходит в туннель через вход у соседа. Нужны ответы только
@@ -29,7 +29,7 @@ static CELL: LazyLock<[u16; TABLE]> = LazyLock::new(|| {
     std::array::from_fn(|id| {
         let fade = if t.opaque[id] == 1 {
             WALL
-        } else if blocks::is_water(id as u16) {
+        } else if blocks::is_water(id as u16) || id == blocks::ICE as usize {
             1
         } else {
             t.leaf_kind[id] * 2
@@ -164,7 +164,7 @@ impl Light {
         spread(&mut self.sky, &self.fade, &self.far, &mut self.waves);
     }
 
-    /// Свет блоков: костры, факелы, лава, кристаллы
+    /// Свет блоков: костры, факелы, лава
     fn lamps(&mut self, top: usize) {
         if !self.burning {
             return;

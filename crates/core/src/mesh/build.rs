@@ -287,7 +287,7 @@ impl Cells<'_> {
         for (dz, dx) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
             let i = (y + 1) * PP + (z + dz) * P + x + dx;
             depth += (0..WATER_DEPTH_MAX.min(y + 1)).take_while(|&d| is_water(self.pad[i - d * PP])).count();
-            shore += usize::from(self.opaque(i));
+            shore += usize::from(self.opaque(i) || self.pad[i] == ICE);
         }
         [(depth as f64 / (4 * WATER_DEPTH_MAX) as f64) as f32, (shore as f64 / 4.0) as f32]
     }
@@ -492,6 +492,10 @@ impl<S: Sink> Job<'_, S> {
             if !low_top && (other & OPAQUE != 0 || (water && other & LIQUID != 0) || same) {
                 continue;
             }
+            // Вода примёрзла ко льду: между ними видна только грань льда
+            if water && nb == ICE && (f != 3 || height == 1.0) {
+                continue;
+            }
             let (ring, front) = if low_top { (&face.low_ring, i) } else { (&face.ring, next) };
             let edge = base.filter(|_| f == 3).and_then(|base| c.ground_edge(i, b, base));
             let (tile, turns) = edge.unwrap_or_else(|| {
@@ -514,6 +518,19 @@ impl<S: Sink> Job<'_, S> {
                     let [cx, cy, cz] = corner.at.map(usize::from);
                     sway |= u8::from(c.sways(x + cx, y + cy, z + cz)) << k;
                 }
+            }
+
+            if b == ICE {
+                let mut q = Quad { tile, side: f as u8, ao, sky, block, ..Quad::default() };
+                for (k, corner) in face.corners.iter().enumerate() {
+                    let [cx, cy, cz] = corner.at.map(usize::from);
+                    q.pos[k] = [(x + cx) as f32, (y + cy) as f32, (z + cz) as f32];
+                    if f != 2 && y > 0 {
+                        q.aux[k] = [c.water_corner(x + cx, y - 1, z + cz)[0], 0.0];
+                    }
+                }
+                self.sink.water(&q);
+                continue;
             }
 
             let fan = crown && nb == AIR;

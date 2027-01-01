@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { mulberry32, saveJson, use, useServer } from './lib.mjs';
+import { GONE, mulberry32, saveJson, use, useServer } from './lib.mjs';
 const { encodeRegion, decodeRegion } = await useServer('region.mjs');
 const { WorldStore } = await useServer('world-store.mjs');
 const { seedFrom, cleanName } = await useServer('worlds.mjs');
@@ -15,8 +15,8 @@ const log = () => {};
 const r = mulberry32(2026), below = (n) => Math.floor(r() * n);
 const out = { codec: [], broken: [], worlds: [], seeds: [], names: [] };
 
-// Блоки, кроме коренной породы: её в изменениях быть не может
-const ids = BLOCKS.map((b) => b.id).filter((id) => BLOCKS[id].name !== 'bedrock');
+// Блоки, кроме коренной породы (её в изменениях быть не может) и убранных
+const ids = BLOCKS.map((b) => b.id).filter((id) => !['bedrock', ...GONE].includes(BLOCKS[id].name));
 for (const [count, kinds] of [[0, 1], [1, 1], [40, 3], [700, 200], [900, 255], [2000, ids.length]]) {
   const few = Array.from({ length: kinds }, (_, i) => ids[(i * 7) % ids.length]);
   const entries = Array.from({ length: count }, (_, i) => [below(1024), 256 + below(124 * 256 - 256), few[i % kinds]]);

@@ -11,13 +11,14 @@ use dreamland_core::config::{DAY_LENGTH, HEIGHT, eye_height};
 use dreamland_core::hash::FastMap;
 use dreamland_core::items::Stack;
 use dreamland_core::math::{Mulberry32, Point, atan2, cos, exp, floor, hash2, hypot2, round, sign, sin};
-use dreamland_core::mobs::enemies::{Blow, Difficulty, Kind, Level, Species, State, body, rules as R, skeletons as S};
+use dreamland_core::mobs::enemies::{Blow, BlowRules, Difficulty, Kind, Level, Species, State, body, rules as R, skeletons as S};
 use dreamland_core::physics::fall::landing;
 use dreamland_core::protocol::from_server;
 use dreamland_core::sky::sky_level;
 use dreamland_core::world::biomes::BIOMES;
 use dreamland_core::world::places::Place;
 
+use crate::poop::{AGAIN, FIRST};
 use crate::sheep::{Animal, Flock};
 use crate::skeletons::{Key, Skeletons};
 use crate::store::WorldStore;
@@ -70,6 +71,11 @@ pub enum Event {
         id: i32,
         at: Point,
         dead: Option<Box<Animal>>,
+    },
+    /// Из медведя вышла какашка: откуда и с какой скоростью
+    Dung {
+        at: Point,
+        speed: Point,
     },
     /// Мир пора записать
     Dirty,
@@ -157,10 +163,13 @@ pub struct Enemy {
     foe: i32,
     scared: bool,
     struck: bool,
-    /// Приём Камнеспина: нынешний, прошлый, и когда можно снова на таран
+    /// Приём Камнеспина или медведя: нынешний, прошлый, и когда можно снова на таран
     pub blow: Option<Blow>,
     last: Option<Blow>,
     rush_at: f64,
+    /// Когда медведю пора; None — с игроком ещё не встречался. Присел, но ещё не сходил
+    dung: Option<f64>,
+    strain: bool,
     /// Откуда скелет: груда в шахте, место, обычная пещера
     pile: Option<Key>,
     home: Option<Point>,
@@ -218,6 +227,8 @@ impl Enemy {
             blow: None,
             last: None,
             rush_at: 0.0,
+            dung: None,
+            strain: false,
             pile: None,
             home: None,
             cave: false,
@@ -280,6 +291,22 @@ impl Enemy {
         self.goal.unwrap_or(self.at())
     }
 
+    /// Времена и сила удара: у приёма свои, без него — общие у вида
+    fn beat(&self) -> BlowRules {
+        let c = self.species;
+        let plain = BlowRules {
+            wind: c.wind,
+            contact: c.contact,
+            attack: c.attack,
+            recover: c.recover,
+            range: c.range,
+            damage: c.damage,
+            push: 1.0,
+            arc: R::ARC,
+        };
+        self.blow.map_or(plain, |b| *b.rules())
+    }
+
     fn bony(&self) -> bool {
         self.kind == Kind::Skeleton
     }
@@ -304,6 +331,8 @@ pub struct Enemies {
     pub ms: f64,
     next: i32,
     spawn: f64,
+    /// Через сколько искать место дневному медведю, с
+    stroll: f64,
     laid: f64,
     cave_at: f64,
     paths: u32,
@@ -344,6 +373,7 @@ impl Enemies {
             ms: 0.0,
             next: 1,
             spawn: 0.0,
+            stroll: 0.0,
             laid: 0.0,
             cave_at: 0.0,
             paths: 0,
@@ -517,10 +547,12 @@ impl Enemies {
                     Kind::Skeleton
                 } else if underground {
                     Kind::Crag
-                } else if s.random.next() < if forest { R::FOREST } else { R::PLAIN } {
-                    Kind::Rustle
                 } else {
-                    Kind::Dusk
+                    match s.random.next() {
+                        roll if forest && roll < R::BEARS => Kind::Bear,
+                        roll if roll < if forest { R::FOREST } else { R::PLAIN } => Kind::Rustle,
+                        _ => Kind::Dusk,
+                    }
                 };
                 let at = Point::new(cx, f64::from(y), cz);
                 let c = kind.species(false);
@@ -544,6 +576,77 @@ impl Enemies {
                 }
             }
         }
+    }
+
+    /// Днём по лесу бродят одни медведи. Появляются, как и все, вдали и не на глазах, у построек с огнями — никогда
+    fn day_bears(&mut self, s: &mut Scene<'_>, players: &[Player]) {
+        let (w, t, c) = (s.world, tables(), Kind::Bear.species(false));
+        let cap = if w.day != 0 { R::DAY_BEARS } else { 1 };
+        let bears = |p: Point| self.list.iter().filter(|m| m.kind == Kind::Bear && p.distance(m.at()) <= R::FADE_AT).count();
+        let counts: Vec<usize> = players.iter().map(|p| bears(p.at)).collect();
+        for _ in 0..R::ATTEMPTS {
+            let i = s.random.below(players.len() as i32) as usize;
+            let angle = s.random.next() * TURN;
+            let q = around(players[i].at, angle, R::MIN + s.random.next() * (R::MAX - R::MIN));
+            let (x, z) = (floor(q.x), floor(q.z));
+            if counts[i] >= cap || !w.is_chunk_loaded(x >> 4, z >> 4) {
+                continue;
+            }
+            let column = w.generator.column(x, z);
+            if !BIOMES[column.biome as usize].woods {
+                continue;
+            }
+            // Земля, а не крона и не ствол
+            let mut ys = (column.h - 3..=(HEIGHT as i32 - 3).min(column.h + 5)).rev();
+            let ground = ys.find_map(|y| {
+                let (b, at) = (w.get(x, y - 1, z) as usize, Point::new(f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5));
+                (t.leaf_kind[b] == 0 && t.log_kind[b] == 0 && stand(w, c, at.x, at.y, at.z)).then_some(at)
+            });
+            let Some(at) = ground else { continue };
+            let bad = players.iter().zip(&counts).any(|(p, &n)| {
+                let d = p.at.distance(at);
+                d < R::MIN || (d <= R::FADE_AT && (n >= cap || visible(w, p.at, at, p.eye(), c.h * 0.8)))
+            });
+            if bad || s.spawns.iter().any(|p| p.distance(at) < R::MIN) || lit(w, at, 0.0, s.fires) {
+                continue;
+            }
+            if self.add(s, Kind::Bear, at, false).is_some() {
+                return;
+            }
+        }
+    }
+
+    /// Медведь по своим делам: приседает, только пока спокоен, и, присев, уже не отвлекается — разве что ударят
+    fn relief(&mut self, s: &mut Scene<'_>, m: &mut Enemy) -> bool {
+        if m.kind != Kind::Bear || s.flock.classic {
+            return false; // в прежней игре медведи этого не умели
+        }
+        let after = |r: f64, (a, b): (f64, f64)| self.time + a + r * (b - a);
+        if m.state == State::Squat {
+            if m.strain && m.age + 1e-6 >= R::SQUAT.0 {
+                m.strain = false;
+                // Сзади; зад упёрся в стену — падает под ним самим
+                let (here, x, z) = (m.at(), -sin(m.yaw), -cos(m.yaw));
+                let back = |far: f64| Point::new(here.x + x * far, here.y + 0.5, here.z + z * far);
+                let at = back(1.0);
+                let free = tables().solid[s.world.at(at.x, at.y, at.z) as usize] == 0;
+                s.events.push(Event::Dung { at: if free { at } else { back(0.0) }, speed: Point::new(x * 0.5, 0.0, z * 0.5) });
+            }
+            if m.age + 1e-6 < R::SQUAT.1 {
+                return true;
+            }
+            m.enter(State::Idle);
+            m.until = self.time + 1.0;
+            return false;
+        }
+        let due = *m.dung.get_or_insert_with(|| after(s.random.next(), FIRST));
+        if self.time < due || !m.state.calm() || !m.body.ground {
+            return false;
+        }
+        m.dung = Some(after(s.random.next(), AGAIN));
+        m.enter(State::Squat);
+        m.strain = true;
+        true
     }
 
     /// Шум слышен на r блоков: спокойные враги идут проверить
@@ -650,6 +753,14 @@ impl Enemies {
             if self.spawn <= 0.0 {
                 self.spawn = R::INTERVAL / players.len().min(4) as f64;
                 self.populate(s, players);
+            }
+        }
+        // В прежней игре днём медведей не было
+        if natural && !players.is_empty() && rate != 0.0 && self.sky > R::DARKNESS && !s.flock.classic {
+            self.stroll -= dt * rate;
+            if self.stroll <= 0.0 {
+                self.stroll = R::DAY_EVERY / players.len().min(4) as f64;
+                self.day_bears(s, players);
             }
         }
         if natural && rate != 0.0 {
@@ -923,13 +1034,13 @@ impl Enemies {
 
     /// Удар дошёл: кому досталось
     fn strike(&self, s: &mut Scene<'_>, m: &Enemy) {
-        let (c, here) = (m.species, m.at());
-        let damage = round(c.damage * self.level.damage).max(1.0);
+        let (c, a, here) = (m.species, m.beat(), m.at());
+        let damage = round(a.damage * self.level.damage).max(1.0);
         let reaches = |w: &WorldStore, at: Point, id: i32, h: f64| {
             let (dx, dz) = (at.x - here.x, at.z - here.z);
             let d = or(hypot2(dx, dz), 0.001);
             if m.target != id
-                || d > c.range
+                || d > a.range
                 || at.y - here.y > c.h
                 || here.y - at.y > h + 0.45
                 || !visible(w, here, at, c.h * 0.6, h)
@@ -937,11 +1048,11 @@ impl Enemies {
                 return None;
             }
             let ahead = (dx * sin(m.yaw) + dz * cos(m.yaw)) / d;
-            (d <= 0.55 || ahead >= R::ARC).then_some((dx / d, dz / d))
+            (d <= 0.55 || ahead >= a.arc).then_some((dx / d, dz / d))
         };
         for p in &self.players {
             if let Some(dir) = reaches(s.world, p.at, p.id, p.eye() * 0.75) {
-                s.events.push(Event::Hurt { kind: m.kind, player: p.id, damage, dir, power: 1.0 });
+                s.events.push(Event::Hurt { kind: m.kind, player: p.id, damage, dir, power: a.push });
             }
         }
         if m.target < 0 && self.aggressive {
@@ -1102,7 +1213,7 @@ impl Enemies {
             m.enter(State::Idle);
             m.target = 0;
         }
-        if m.state == State::Hurt && m.age < R::HURT {
+        if m.state == State::Hurt && m.age < c.hurt {
             return self.travel(s, m, dt, 0.0);
         }
         if let Some(flee) = flee {
@@ -1110,14 +1221,17 @@ impl Enemies {
             m.target = 0;
             m.goal = Some(flee);
             m.until = self.time + R::FLEE_TIME;
+        } else if self.relief(s, m) {
+            m.target = 0;
+            return self.travel(s, m, dt, 0.0);
         }
         let speed = match m.state {
             State::Flee if self.time < m.until => c.run,
             State::PrepareAttack | State::Attack => match m.blow {
-                Some(blow) => return self.pound(s, m, blow, dt),
-                None => self.fight(s, m, dt),
+                Some(blow) if m.kind == Kind::Crag => return self.pound(s, m, blow, dt),
+                _ => self.fight(s, m, dt),
             },
-            State::Recovery if m.age + 1e-6 < m.blow.map_or(c.recover, |b| b.rules().recover) => {
+            State::Recovery if m.age + 1e-6 < m.beat().recover => {
                 // Отдышаться, не стоя столбом: сместиться вбок, лицом к цели
                 let prey = c.orbit.and_then(|r| Some((r, self.prey(s, m)?)));
                 m.face = prey.map(|p| p.1);
@@ -1140,7 +1254,7 @@ impl Enemies {
 
     /// Замах, удар, отскок. Возвращает скорость
     fn fight(&mut self, s: &mut Scene<'_>, m: &mut Enemy, dt: f64) -> f64 {
-        let c = m.species;
+        let (c, a) = (m.species, m.beat());
         let mut speed = 0.0;
         let prey = self.prey(s, m);
         if let Some(prey) = prey.filter(|_| m.state == State::PrepareAttack) {
@@ -1153,14 +1267,15 @@ impl Enemies {
                 if d > 2.0 && hypot2(v.0, v.1) > 2.5 {
                     speed = c.run * R::PRESS;
                 }
-            } else if d > c.r + 0.75 {
+            } else if m.kind != Kind::Bear && d > c.r + 0.75 {
                 speed = c.run * if d > c.range * 0.75 { R::PRESS } else { R::ADVANCE };
             }
         }
-        if m.state == State::PrepareAttack && m.age + 1e-6 >= c.wind {
+        if m.state == State::PrepareAttack && m.age + 1e-6 >= a.wind {
             m.enter(State::Attack);
             m.struck = false;
-            m.cooldown = self.time + c.attack + c.recover;
+            m.last = m.blow.or(m.last);
+            m.cooldown = self.time + a.attack + a.recover;
             speed = 0.0;
             if c.leap.is_some() {
                 // Прыжок туда, где цель окажется к приземлению
@@ -1177,11 +1292,11 @@ impl Enemies {
         if m.state != State::Attack {
             return speed;
         }
-        if !m.struck && m.age + 1e-6 >= c.contact {
+        if !m.struck && m.age + 1e-6 >= a.contact {
             m.struck = true;
             self.strike(s, m);
         }
-        if m.age + 1e-6 >= c.attack {
+        if m.age + 1e-6 >= a.attack {
             m.enter(State::Recovery);
             if c.leap.is_some() {
                 m.knock = (-sin(m.yaw) * R::RETREAT, -cos(m.yaw) * R::RETREAT);
@@ -1205,14 +1320,19 @@ impl Enemies {
         if t.id != m.target {
             m.target = t.id;
             m.enter(State::Alert);
-            m.delay = R::REACTION + s.random.next() * R::JITTER;
+            m.delay = c.alert.unwrap_or_else(|| R::REACTION + s.random.next() * R::JITTER);
             m.goal = Some(t.at);
             if t.id > 0 {
                 self.call(m);
             }
         }
         let crag = m.kind == Kind::Crag;
-        let blow = if crag && m.body.ground { self.pick_blow(s.world, m, t) } else { None };
+        let blow = match m.kind {
+            Kind::Crag if m.body.ground => self.pick_blow(s.world, m, t),
+            // Медведь бьёт то лапой, то пастью
+            Kind::Bear => Some(if m.last == Some(Blow::Swipe) { Blow::Bite } else { Blow::Swipe }),
+            _ => None,
+        };
         if m.state == State::Alert && m.age + 1e-6 < m.delay {
             m.face = Some(t.at);
             return 0.0;

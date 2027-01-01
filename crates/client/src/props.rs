@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use dreamland_art::gear::{self, Part as Limb};
 use dreamland_art::icons::{block_icon, flat_icon, morsel};
 use dreamland_art::models::{self, Limb as Part};
+use dreamland_art::poop;
 use dreamland_art::shelf::{Actor, Cast, LinePoint, Mesh, MeshId, Paint, Picture, PictureId, Shelf, Vertex};
 use dreamland_core::base64;
 use dreamland_core::blocks::{Id, LANTERN, is_model_item, tables};
@@ -28,6 +29,9 @@ use crate::session::Session;
 const BLOCK: f64 = 0.26;
 const MODEL: f64 = 0.45;
 const FLAT: f64 = 0.42;
+const LUMP: f64 = 0.4;
+/// Кучка в руке
+const HANDFUL: f64 = 0.26;
 /// Сторона рисунка плоской вещи из блока
 const FLAT_PX: usize = 64;
 /// Раненый краснеет
@@ -43,6 +47,8 @@ enum Look {
     Solid(MeshId, f64, f64),
     /// Плоская картинка
     Flat(PictureId),
+    /// Кучка шириной в единицу: дно в нуле
+    Lump(MeshId, PictureId),
 }
 
 struct Body {
@@ -73,6 +79,8 @@ pub struct Props {
     skins: HashMap<String, (PictureId, bool)>,
     /// Предметы кадра с ключом для сортировки: одинаковые рисуются вместе
     list: Vec<(Paint, MeshId, PictureId, Actor)>,
+    /// Высота картинки мира, точек
+    pub high: f64,
     eye: DVec3,
     /// Доля дымки у того, что рисуется сейчас: такая же, как у блоков рядом
     air: f32,
@@ -144,6 +152,7 @@ impl Props {
             worn: HashMap::new(),
             skins: HashMap::new(),
             list: Vec::new(),
+            high: 1080.0,
             eye: DVec3::ZERO,
             air: 0.0,
         }
@@ -160,7 +169,9 @@ impl Props {
         if let Some(&look) = self.items.get(&item) {
             return look;
         }
-        let look = if let Some(t) = models::tool(item) {
+        let look = if item.name() == "poop" {
+            Look::Lump(self.shelf.mesh(poop::mesh()), self.shelf.picture(poop::picture()))
+        } else if let Some(t) = models::tool(item) {
             let mesh = t.mesh();
             // На земле лежит боком, серединой над точкой
             let hoe = like_stone(item.name()) == "stone_hoe";
@@ -326,6 +337,10 @@ impl Props {
                 let look = Dress { paint: Paint::Both, light, fog: !near, cut: 0.45, ..PLAIN };
                 self.put(self.card, picture, hand * place(FLAT, 0.0), look);
             }
+            Look::Lump(mesh, picture) => {
+                let place = hand * place(HANDFUL, -0.03);
+                self.put(mesh, picture, place, Dress { light, fog: !near, cut: 0.5, ..PLAIN });
+            }
         }
     }
 
@@ -374,6 +389,12 @@ impl Props {
                 let turn = if d.item.block().is_some() { DQuat::from_rotation_y(d.spin(t)) } else { turn };
                 let place = DAffine3::from_rotation_translation(turn, p) * scaled(FLAT);
                 self.put(self.card, picture, place, Dress { paint: Paint::Both, light, cut: 0.5, ..PLAIN });
+            }
+            Look::Lump(mesh, picture) => {
+                // Лежит как упала: середина вещи — на 0,14 выше земли
+                let foot = p - DVec3::Y * 0.14;
+                let place = DAffine3::from_rotation_translation(DQuat::from_rotation_y(d.spin(0.0)), foot);
+                self.put(mesh, picture, place * scaled(LUMP), Dress { light, cut: 0.5, ..PLAIN });
             }
         }
     }
@@ -483,6 +504,14 @@ impl Props {
                 lines.extend([point(a), point(b)]);
             }
         };
+        if tables().home[id as usize].as_ref().is_some_and(|h| h.rug) {
+            // У ковра много мелких коробок — обводим его половину целиком
+            let side = |a: usize, far: bool| {
+                let list = boxes.clone().map(|b| b[if far { a + 3 } else { a }]);
+                if far { list.fold(f64::MIN, f64::max) } else { list.fold(f64::MAX, f64::min) }
+            };
+            return edge(std::array::from_fn(|i| side(i % 3, i > 2)));
+        }
         if model.is_empty() { whole.into_iter().for_each(&mut edge) } else { boxes.for_each(&mut edge) }
     }
 

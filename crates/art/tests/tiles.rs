@@ -1,4 +1,4 @@
-//! Точки всех плиток и снаряжение на персонаже — те же, что в игре на JavaScript
+//! Дёрн, песок и снаряжение на персонаже — те же, что в игре на JavaScript
 
 use dreamland_art::gear;
 use dreamland_art::{TILE_BYTES, all_tiles};
@@ -9,23 +9,38 @@ fn hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|v| format!("{v:02x}")).collect()
 }
 
+/// Прежние рисунки: верх дёрна, песок с кромками, пучки травы. Остальное нарисовано заново — `art/blocks.bbmodel`
+fn old(name: &str) -> bool {
+    let edge = ["dirt_rim_", "dirt_curve_", "gravel_rim_", "gravel_curve_"].iter().any(|e| name.starts_with(e));
+    !edge && !include_str!("../data/blocks.txt").lines().any(|new| new == name)
+}
+
 #[test]
-fn tiles_match() {
+fn grass_and_sand_match() {
     let all = all_tiles();
     // Построчно: имя плитки и её отпечаток (golden/tiles.mjs)
     let list =
         std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../golden/tiles.txt")).expect("нет golden/tiles.txt");
-    let mut wrong = Vec::new();
+    let (mut wrong, mut same) = (Vec::new(), 0);
     for (t, line) in list.lines().enumerate() {
         let (name, print) = line.split_once(' ').unwrap();
+        // Кристаллы убраны, их места пусты
+        if matches!(name, "crystal" | "amethyst") {
+            assert!(TILE_NAMES[t].starts_with("free_"));
+            continue;
+        }
         assert_eq!(name, TILE_NAMES[t]);
-        if hex(&all[t * TILE_BYTES..][..TILE_BYTES])[..12] != *print {
+        if !old(name) {
+            continue;
+        }
+        if hex(&all[t * TILE_BYTES..][..TILE_BYTES])[..12] == *print {
+            same += 1;
+        } else {
             wrong.push(name);
         }
     }
     assert!(wrong.is_empty(), "не совпали {}: {wrong:?}", wrong.len());
-    let known = list.lines().count() * TILE_BYTES; // дальше — новые плитки, которых в прежней игре нет
-    assert_eq!(hex(&all[..known]), "28a791ee5a65e7c88699f479aa2d851746970deab4f5caaea11e32dc953eb7f1");
+    assert_eq!(same, 51, "столько рисунков осталось прежними");
 }
 
 #[test]

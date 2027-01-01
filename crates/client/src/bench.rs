@@ -1,6 +1,9 @@
 //! Проверка FPS: ход, счёт кадров и текст отчёта — как в прежней игре, чтобы числа можно было ставить рядом.
 
+use std::f64::consts::TAU;
+
 use crate::binds::{Binds, Press};
+use crate::pilot::{Keys, Pilot};
 use crate::session::Session;
 
 /// Не меньше столько ждём, пока мир успокоится, с
@@ -9,10 +12,10 @@ const SETTLE: f64 = 2.5;
 const SETTLE_MAX: f64 = 25.0;
 /// Полный оборот на месте
 const LOOK: f64 = 8.0;
+/// Дольше этого высоту не набираем, с
+const RISE_MAX: f64 = 8.0;
 /// Полёт на полной скорости: мир всё время достраивается
 const FLY: f64 = 14.0;
-/// Блоков над самой высокой землёй впереди
-const ABOVE: f64 = 14.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Summary {
@@ -64,13 +67,19 @@ pub fn verdict(s: &Summary) -> &'static str {
 pub enum Stage {
     Settle,
     Look,
+    /// Набирает высоту на месте: в счёт не идёт
+    Rise,
     Fly,
     Done,
 }
 
 impl Stage {
     pub fn name(self) -> &'static str {
-        if self == Self::Look { "Осмотр на месте" } else { "Полёт, мир достраивается" }
+        match self {
+            Self::Look => "Осмотр на месте",
+            Self::Rise => "Набор высоты, не в счёт",
+            _ => "Полёт, мир достраивается",
+        }
     }
 }
 
@@ -84,6 +93,11 @@ pub struct Check {
     triangles: u32,
     /// Полёт у сервера уже попросили
     asked: bool,
+    /// Куда смотрел в начале осмотра
+    from: Option<f64>,
+    /// Поднялся, впереди свободно
+    high: bool,
+    pilot: Pilot,
 }
 
 impl Default for Check {
@@ -94,7 +108,17 @@ impl Default for Check {
 
 impl Check {
     pub fn new() -> Self {
-        Self { stage: Stage::Settle, t: 0.0, samples: Default::default(), calls: 0, triangles: 0, asked: false }
+        Self {
+            stage: Stage::Settle,
+            t: 0.0,
+            samples: Default::default(),
+            calls: 0,
+            triangles: 0,
+            asked: false,
+            from: None,
+            high: false,
+            pilot: Pilot::default(),
+        }
     }
 
     /// Управление камерой в этом кадре — вместо клавиш и мыши
@@ -105,13 +129,14 @@ impl Check {
         let p = &mut s.player;
         p.pitch = -0.12;
         if self.stage == Stage::Look {
-            p.yaw += dt * std::f64::consts::TAU / LOOK;
+            self.from.get_or_insert(p.yaw);
+            p.yaw += dt * TAU / LOOK;
         }
         let mut hold = |code: &str, on: bool| {
             let press = Press { code, ctrl: true, alt: false, shift: true };
             if on { binds.down(&press) } else { binds.up(&press) }
         };
-        if self.stage != Stage::Fly {
+        if !matches!(self.stage, Stage::Rise | Stage::Fly) {
             for code in ["KeyW", "ControlLeft", "Space", "ShiftLeft"] {
                 hold(code, false);
             }
@@ -119,14 +144,16 @@ impl Check {
         }
         p.fly = p.fly_allowed;
         p.pitch = -0.3;
-        let (dx, dz) = (-p.yaw.sin(), -p.yaw.cos());
+        // Ровно полный оборот: путь каждый раз один и тот же, и числа можно сравнивать
+        if let Some(from) = self.from.take() {
+            p.yaw = from + TAU;
+        }
         let g = &s.world.generator;
-        let ground = (0..=48).step_by(8).fold(g.sea.max(0), |top, d| {
-            let d = f64::from(d);
-            top.max(g.column((p.pos.x + dx * d).floor() as i32, (p.pos.z + dz * d).floor() as i32).h)
-        });
-        let want = f64::from(ground) + ABOVE - p.pos.y;
-        for (code, on) in [("KeyW", true), ("ControlLeft", true), ("Space", want > 1.0), ("ShiftLeft", want < -3.0)] {
+        // Пока сервер не разрешил полёт, стоим: пешком упёрся бы в первый же склон
+        let Keys { forward, up, down } =
+            if p.fly { self.pilot.keys(&s.world, |x, z| g.column(x, z).h.max(g.sea), p.pos, p.yaw) } else { Keys::default() };
+        self.high |= forward;
+        for (code, on) in [("KeyW", forward), ("ControlLeft", true), ("Space", up), ("ShiftLeft", down)] {
             hold(code, on);
         }
     }
@@ -144,6 +171,13 @@ impl Check {
                 }
                 return go;
             }
+            Stage::Rise => {
+                let go = self.high || self.t >= RISE_MAX;
+                if go {
+                    (self.stage, self.t) = (Stage::Fly, 0.0);
+                }
+                return go;
+            }
             Stage::Look => (&mut self.samples[0], LOOK),
             Stage::Fly => (&mut self.samples[1], FLY),
         };
@@ -153,7 +187,7 @@ impl Check {
         self.triangles = self.triangles.max(triangles);
         let over = self.t >= long;
         if over {
-            (self.stage, self.t) = (if self.stage == Stage::Look { Stage::Fly } else { Stage::Done }, 0.0);
+            (self.stage, self.t) = (if self.stage == Stage::Look { Stage::Rise } else { Stage::Done }, 0.0);
         }
         over
     }
@@ -163,6 +197,7 @@ impl Check {
         match self.stage {
             Stage::Settle => None,
             Stage::Look => Some(LOOK - self.t + FLY),
+            Stage::Rise => Some(FLY),
             Stage::Fly => Some(FLY - self.t),
             Stage::Done => Some(0.0),
         }
@@ -235,7 +270,8 @@ mod tests {
         };
         assert_eq!(run(5.0, 20.0, false), []);
         assert_eq!(run(0.02, 20.0, true), [Stage::Look]);
-        assert_eq!(run(LOOK + 0.04, 20.0, true), [Stage::Fly]); // с запасом на сложение дробей
+        assert_eq!(run(LOOK + 0.04, 20.0, true), [Stage::Rise]); // с запасом на сложение дробей
+        assert_eq!(run(RISE_MAX, 20.0, true), [Stage::Fly], "не взлетел — всё равно меряет");
         assert_eq!(run(FLY + 3.0, 10.0, true), [Stage::Done]);
         let text = check.report(&[("Видеокарта", "Тест".into())]);
         assert!(

@@ -89,7 +89,7 @@ impl Robot {
     fn down(&mut self, code: &'static str) {
         if !self.held.contains(&code) {
             self.held.push(code);
-            let press = Press { code, ..Press::default() };
+            let press = Press { code, shift: self.held.contains(&"ShiftLeft"), ..Press::default() };
             self.binds.down(&press);
             self.s.press(&press, &Ctx { binds: &self.binds, settings: &mut self.settings });
         }
@@ -186,14 +186,16 @@ impl Robot {
     }
 
     fn collect(&mut self) {
-        self.until(5.0, "предмет упал", |s| !s.drops.list.is_empty());
+        self.until(5.0, "предмет упал", |s| s.drops.list.values().any(|d| d.item.name() != "poop"));
         self.wait(0.8);
         self.gather();
     }
 
     fn gather(&mut self) {
         let end = Instant::now() + Duration::from_secs(25);
-        while let Some((id, at)) = self.s.drops.list.iter().next().map(|(id, d)| (*id, d.at)) {
+        // Коровы вдалеке оставляют своё — за этим робот не бегает
+        let own = |s: &Session| s.drops.list.iter().find(|(_, d)| d.item.name() != "poop").map(|(id, d)| (*id, d.at));
+        while let Some((id, at)) = own(&self.s) {
             assert!(
                 Instant::now() < end,
                 "не поднять: {:?}, сам в {:?}",
@@ -553,7 +555,7 @@ fn far_away(port: u16) -> (Cell, Item, Point, i32) {
     returned(&r, made, at, have);
 
     // Второй игрок видит первого, их слова доходят
-    let b = Robot::enter(Link::net(address(port), "Гость", None), false);
+    let mut b = Robot::enter(Link::net(address(port), "Гость", None), false);
     r.wait(0.3);
     assert_eq!(b.s.remotes.list.values().map(|p| p.nick.as_str()).collect::<Vec<_>>(), ["Робот"]);
     b.s.command("вижу тебя");
@@ -807,6 +809,63 @@ fn two_players_see_the_same_cows() {
     assert!(late * 50 < looked, "по-разному {late} раз из {looked}");
     println!("смотрели {looked} раз, новость ещё в пути — {late}, клипы {clips:?}");
     drop((host, guest));
+    server.stop();
+    drop(fs::remove_dir_all(root));
+}
+
+/// Какашка летит с кнопки мыши: в пол — остаётся след, вверх — падает себе на голову
+#[test]
+fn throws_poop() {
+    let root = folder("poop");
+    let server = Server::start(Host::new(world(&root, true), Options { local: true, ..Options::default() })).unwrap();
+    let mut r = Robot::enter(Link::local(server.connect(), "Робот"), false);
+    r.s.bag_act(Action::CreativeSet(0, Item::of("poop")));
+    r.tap("Digit1");
+    r.until(5.0, "какашка в руке", |s| s.held() == Some(Item::of("poop")) && s.pending.is_empty());
+
+    // Присел — не бросает, но и не жуёт: это не еда
+    r.down("ShiftLeft");
+    r.until(2.0, "присел", |s| s.player.crouch);
+    r.down("Mouse2");
+    for _ in 0..40 {
+        r.tick();
+        assert_eq!((r.s.season.eating(), r.s.fx.poops.len()), (None, 0));
+    }
+    r.up("Mouse2");
+    r.up("ShiftLeft");
+    r.wait(0.2);
+
+    // В твёрдую землю: рядом река, а на воде следа нет
+    let spot = free_spot(&mut r);
+    r.look(on_top(spot));
+    r.wait(0.3);
+    r.tap("Mouse2");
+    r.until(5.0, "след", |s| !s.fx.splats.is_empty());
+    assert!(r.s.smear.is_none() && r.s.fx.poops.is_empty());
+    let at = r.s.fx.splats[0];
+    assert!(!crate::poop::patches(&r.s.world, &at, at.half()).is_empty(), "следу есть на чём лежать: {at:?}");
+
+    r.s.player.pitch = std::f64::consts::FRAC_PI_2;
+    r.wait(0.5);
+    r.tap("Mouse2");
+    r.until(6.0, "попала в голову", |s| s.smear.is_some());
+    r.wait(1.0);
+    assert!(r.s.smear.is_some(), "держится две секунды");
+    r.wait(1.3);
+    assert!(r.s.smear.is_none() && !r.s.fx.splats.is_empty(), "экран чист, а след ещё на месте");
+    r.until(11.0, "след пропал", |s| s.fx.splats.is_empty());
+
+    // Резко обернулся и сразу бросил: летит туда, куда смотрит сейчас, а не туда, куда смотрел миг назад
+    for k in 1..=4 {
+        (r.s.player.yaw, r.s.player.pitch) = (f64::from(k) * 1.7, 0.6);
+        r.tap("Mouse2");
+        r.until(2.0, "полетела", |s| !s.fx.poops.is_empty());
+        let (v, yaw) = (r.s.fx.poops[0].speed, r.s.player.yaw);
+        let aim = (-yaw.sin() * v.x - yaw.cos() * v.z) / v.x.hypot(v.z);
+        assert!(aim > 0.999, "бросок {k}: смотрел на {yaw:.2}, а улетела {v:?}");
+        r.until(6.0, "упала", |s| s.fx.poops.is_empty());
+    }
+    drop(r);
     server.stop();
     drop(fs::remove_dir_all(root));
 }

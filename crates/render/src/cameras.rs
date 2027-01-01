@@ -129,7 +129,7 @@ impl Cameras {
             self.sun = Some(Sun { shot: sun_shot(v.eye, dir, q.shadow), dir, epoch });
         }
         self.mirror_now = None;
-        match water.filter(|_| q.mirror > 0 && !v.under) {
+        match water.filter(|_| q.mirror > 0 && !v.under && !v.lava) {
             None => self.mirror = None,
             Some(height) => {
                 let under = DVec3::new(v.eye.x, 2.0 * height - v.eye.y, v.eye.z);
@@ -183,10 +183,12 @@ mod tests {
             sway_time: 0.0,
             wind: [0.0; 2],
             under: false,
+            lava: false,
             fog: [50.0, 100.0],
             haze: 1.0,
             sea: 60.0,
             wisps: false,
+            swim: 0.0,
         }
     }
 

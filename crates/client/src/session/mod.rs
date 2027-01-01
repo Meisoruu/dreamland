@@ -11,7 +11,7 @@ mod tests;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
-use dreamland_core::blocks::shapes::{Blocks, wet_at};
+use dreamland_core::blocks::shapes::{Blocks, lava_at, wet_at};
 use dreamland_core::blocks::{CAMPFIRE_LIT, Id};
 use dreamland_core::config::{CHUNK, TICK_RATE, eye_height, speed};
 use dreamland_core::items::inventory::{Action, From as Whence, Inventory};
@@ -53,6 +53,7 @@ use crate::season::Season;
 use crate::settings::Settings;
 use crate::sight::Sight;
 use crate::sounds::Steps;
+use crate::stranger::Stranger;
 use crate::wake::WakeUp;
 use crate::world::{Hit, World};
 
@@ -82,6 +83,8 @@ pub enum Cue {
     Sound(&'static str, f64, f64),
     /// То же, но звучит сам мир — животное, враг, капля в пещере: громкость у «Окружения», какой бы ни был звук
     World(&'static str, f64, f64),
+    /// Голос врага; последнее число — во сколько раз быстрее записи
+    Beast(&'static str, f64, f64, f64),
     /// Меч крутится столько секунд; оборван
     Spin(f64),
     StopSpin,
@@ -216,6 +219,7 @@ pub struct Session {
     pub falls: Falls,
     pub season: Season,
     pub fx: Effects,
+    pub stranger: Stranger,
 
     pub id: i64,
     pub nick: String,
@@ -278,6 +282,8 @@ pub struct Session {
     since_hurt: f64,
     cactus: f64,
     pub flash: Option<(Flash, f64)>,
+    /// Какашка на всё лицо: сколько уже прошло, с
+    pub smear: Option<f64>,
     pub thirst: f64,
     pub poison: f64,
     /// Жажда действует
@@ -286,6 +292,8 @@ pub struct Session {
     pub breath: Breath,
     bubble: f64,
     burning: Burning,
+    /// Касался лавы в прошлом шаге
+    scorched: bool,
     /// Горит сам игрок
     pub on_fire: bool,
     pub boil: Option<Boil>,
@@ -372,6 +380,7 @@ impl Session {
             falls: Falls::default(),
             season: Season::default(),
             fx: Effects::default(),
+            stranger: Stranger::new(w.seed as i32, &w.nick),
             id: w.id,
             nick: w.nick,
             host: w.host,
@@ -419,6 +428,7 @@ impl Session {
             since_hurt: 0.0,
             cactus: 0.0,
             flash: None,
+            smear: None,
             thirst: w.thirst,
             poison: w.poison,
             thirsty: w.thirsty,
@@ -426,6 +436,7 @@ impl Session {
             breath: Breath::new(&dreamland_core::survival::SURVIVAL.air),
             bubble: 0.0,
             burning: Burning::default(),
+            scorched: false,
             on_fire: false,
             boil: None,
             enemy_rev: 0,
@@ -629,7 +640,7 @@ impl Session {
         let shown = self.held().filter(|_| !self.dead() && !self.resting());
         self.hand.update(dt, shown, self.selected, self.camera.third());
         let v = self.player.vel;
-        let steps = self.player.on_ground && !self.player.fly;
+        let steps = self.player.on_ground && !self.player.fly && !self.player.sliding;
         self.hand.swing(dt, if steps { v.x.hypot(v.z) } else { 0.0 });
         self.hand.table.slosh.update(dt, self.player.yaw, self.player.pitch, DVec3::new(v.x, v.y, v.z));
         let meal = self.season.meal().map(|m| m.1);
@@ -657,6 +668,7 @@ impl Session {
         let p = self.player.pos;
         self.world.update(p.x, p.z, false);
         self.ask_chunks();
+        self.smear = self.smear.map(|t| t + dt).filter(|&t| t < crate::poop::SMEAR_TIME);
         self.sync_camera(dt);
         self.aim();
         self.mine(dt);
@@ -677,6 +689,7 @@ impl Session {
         self.tell_beasts(news);
         let news = self.foes.update(dt, &self.world, &sight, &mut self.random);
         self.tell_foes(news);
+        self.far_away(dt, &sight);
         self.remotes.update(dt);
         self.update_me(dt);
         self.bubbles(dt);
@@ -888,7 +901,7 @@ impl Session {
 
     pub fn send_chat(&mut self) {
         if let Some(text) = self.chat.send() {
-            self.link.send(FromClient::Chat(text));
+            self.command(&text);
         }
     }
 
@@ -904,8 +917,11 @@ impl Session {
         self.link.send(FromClient::Difficulty(Some(d)));
     }
 
-    /// Команда мимо строки чата — для проверок
-    pub fn command(&self, text: &str) {
+    /// Строка чата или команда
+    pub fn command(&mut self, text: &str) {
+        if self.host && text == "/figure" {
+            return self.stranger.call();
+        }
         self.link.send(FromClient::Chat(text.to_owned()));
     }
 
@@ -924,6 +940,9 @@ impl Session {
             w.place(&mut self.camera, &self.world, p.pos, self.eye, p.yaw);
         }
         self.climb_view(dt);
+        if let Some(t) = self.smear {
+            self.camera.roll += 0.055 * crate::poop::sway(t) * (t * 5.2).sin();
+        }
         if let Some((cell, d)) = self.last_bed {
             // Ложится: глаза плавно переходят на подушку
             let want = f64::from(u8::from(self.bed.is_some()));
@@ -1058,7 +1077,7 @@ impl Session {
         if !visible {
             f.face(); // модель появляется лицом туда же, куда взгляд
         }
-        f.step(dt, if dt > 0.0 { p.pos.flat(self.me_was) / dt } else { 0.0 });
+        f.step(dt, if dt > 0.0 && !p.sliding { p.pos.flat(self.me_was) / dt } else { 0.0 });
         self.me_was = p.pos;
     }
 
@@ -1118,16 +1137,20 @@ impl Session {
 
     /// Стена, стекло или закрытая дверь не дальше восьми блоков сверху и с четырёх сторон
     fn is_indoor(&self) -> bool {
-        use dreamland_core::blocks::{GLASS, tables};
+        use dreamland_core::blocks::{full, tables};
         let (c, t) = (cell_of(self.camera.at), tables());
         let wall = |id: Id| {
-            t.opaque[id as usize] != 0
-                || id == GLASS
-                || t.home[id as usize].as_ref().is_some_and(|h| h.slab || h.stairs || (h.item == "door" && !h.open))
+            full(id) || t.home[id as usize].as_ref().is_some_and(|h| h.slab || h.stairs || (h.item == "door" && !h.open))
         };
         [[0, 1, 0], [0, 0, -1], [1, 0, 0], [0, 0, 1], [-1, 0, 0]]
             .into_iter()
             .all(|d| (1..=8).any(|i| wall(self.world.get(c[0] + i * d[0], c[1] + i * d[1], c[2] + i * d[2]))))
+    }
+
+    /// Камера в лаве
+    pub fn in_lava(&self) -> bool {
+        let c = self.camera.at;
+        lava_at(&self.world, c.x, c.y, c.z)
     }
 
     pub fn underwater(&self) -> bool {

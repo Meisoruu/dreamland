@@ -22,7 +22,7 @@ use crate::light::Rgb;
 use crate::mobs::bones::SNAPS;
 use crate::mobs::flock::Body;
 use crate::mobs::foe::Moment;
-use crate::mobs::{bones, cow, crag, foe, stock};
+use crate::mobs::{bear, bones, cow, crag, foe, stock};
 use crate::particles::Kind as Mote;
 use crate::sight::Sight;
 
@@ -32,6 +32,8 @@ const LIE: f64 = 3.2;
 const CROWD: usize = 256;
 /// Половина ширины тела животного: по ней видно, на чём оно лежит
 const HALF: f64 = 0.3;
+/// Пасть открыта — через столько секунд, как встал на рёв
+const ROAR: f64 = 0.5;
 /// Спящая ниже на столько блоков
 const SLEEP_DROP: f64 = 3.0 / 16.0;
 
@@ -391,7 +393,7 @@ impl Herd {
 pub struct Foe {
     pub kind: Kind,
     pub armed: bool,
-    /// Каким приёмом бьёт Камнеспин
+    /// Каким приёмом бьёт Камнеспин или медведь
     pub blow: Option<Blow>,
     pub at: Point,
     track: Track,
@@ -437,6 +439,7 @@ pub enum Rig {
     Plain(foe::Rig),
     Bony(bones::Rig),
     Rocky(crag::Rig),
+    Furry(bear::Rig),
 }
 
 impl Frame {
@@ -444,6 +447,7 @@ impl Frame {
         let rig = match kind {
             Kind::Skeleton => Rig::Bony(bones::Rig::new(id, armed)),
             Kind::Crag => Rig::Rocky(crag::Rig::new(id)),
+            Kind::Bear => Rig::Furry(bear::Rig::new(id)),
             _ => Rig::Plain(foe::Rig::new(kind, id)),
         };
         Self { rig, places: Vec::new(), blade: None, seen: false }
@@ -476,6 +480,8 @@ impl Foe {
             Rig::Plain(r) => (r.pose(&m, c), None),
             Rig::Rocky(r) if still => (r.place(root), None),
             Rig::Rocky(r) => (r.pose(&m, c), None),
+            Rig::Furry(r) if still => (r.place(root), None),
+            Rig::Furry(r) => (r.pose(&m, c), None),
             Rig::Bony(r) if still => r.place(root),
             Rig::Bony(r) => r.pose(&m, c),
         };
@@ -492,13 +498,20 @@ impl Foe {
             self.snap += 1;
             say("bone");
         }
-        if self.hp != 0 && t > self.next && !matches!(self.state, FoeState::Bones | FoeState::Rise) {
+        // Медведь в погоне голоса не подаёт: он уже проревел
+        let bear = self.kind == Kind::Bear;
+        if self.hp != 0 && t > self.next && !matches!(self.state, FoeState::Bones | FoeState::Rise) && !(bear && self.target != 0)
+        {
             say("idle");
             self.next = t + rules::QUIET + random.next() * rules::QUIET_EXTRA;
         }
         if self.kind == Kind::Crag {
             self.pound(t, news);
-        } else if self.state == FoeState::Attack && !self.struck && self.age >= c.contact {
+        } else if bear && self.state == FoeState::Alert && !self.struck && self.age >= ROAR {
+            self.struck = true;
+            say("roar");
+        } else if self.state == FoeState::Attack && !self.struck && self.age >= self.blow.map_or(c.contact, |b| b.rules().contact)
+        {
             self.struck = true;
             say(if self.armed { "blade" } else { "strike" });
         }
@@ -529,7 +542,7 @@ impl Foe {
         let (kind, up) = match blow {
             Blow::Slam => (Mote::Dust, 0.1),
             Blow::Rush => (Mote::Dust, 0.45),
-            Blow::Sweep => (Mote::Spark, 1.18),
+            _ => (Mote::Spark, 1.18),
         };
         for i in 0..n {
             let k = f64::from(i);
@@ -654,7 +667,8 @@ impl Foes {
             f.age += dt;
             f.flash = (f.flash - dt).max(0.0);
             let (c, far, before) = (f.species(), sight.eye.distance(f.at), f.phase);
-            f.phase += travel * TAU / c.stride;
+            let walk = c.walking.filter(|w| travel / dt.max(0.001) < w.0);
+            f.phase += travel * TAU / walk.map_or(c.stride, |w| w.1);
             if far < rules::SOUND_RANGE {
                 f.sounds(t, before, random, &mut news);
             }

@@ -19,6 +19,13 @@ pub struct Burn {
 }
 
 impl Burning {
+    /// Вспыхнуть от первого же касания: следующий шаг сразу обожжёт и подожжёт. Кто уже горит, тому без разницы
+    pub fn ignite(&mut self, cfg: &Fire) {
+        if self.remaining <= 0.0 {
+            self.contact_time = cfg.contact_every;
+        }
+    }
+
     pub fn step(&mut self, dt: f64, touching: bool, wet: bool, cfg: &Fire) -> Burn {
         let dt = if dt.is_finite() { dt.max(0.0) } else { 0.0 };
         let mut hits = Vec::new();

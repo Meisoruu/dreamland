@@ -472,12 +472,28 @@ impl Renderer {
             pass.draw(0..frame.lines.len() as u32, 0..1);
             stats.calls += 1;
         }
+        // Из-под облаков вода и лёд всегда ближе них, а сверху — наоборот. В лаве облаков не видно
+        let below = frame.view.eye.y < self.clouds.low;
+        if below && !frame.view.lava {
+            self.sky_clouds(&mut pass, stats);
+        }
         // Вода видна с обеих сторон: сначала изнанка, потом лицо. Предметы заняли место привязок — вернуть своё
         pass.set_index_buffer(self.index.slice(..), wgpu::IndexFormat::Uint16);
         pass.set_bind_group(2, &t.extra[0], &[]);
         self.layer(&mut pass, &p.water_back, frees, &seen[3], stats);
         self.layer(&mut pass, &p.water, frees, &seen[3], stats);
+        self.layer(&mut pass, &p.ice, frees, &seen[3], stats);
         self.props.draw(&mut pass, &p.things, (0, frame.cast), stats, |paint| !whole(paint));
+        if !below && !frame.view.lava {
+            self.sky_clouds(&mut pass, stats);
+        }
+        stats.calls += 1;
+        stats.triangles += 1;
+    }
+
+    /// Облака
+    fn sky_clouds(&self, pass: &mut wgpu::RenderPass, stats: &mut Stats) {
+        let p = &self.pipelines;
         if let Some(group) = self.clouds.group.as_ref().filter(|_| self.clouds.count > 0) {
             pass.set_index_buffer(self.index.slice(..), wgpu::IndexFormat::Uint16);
             pass.set_bind_group(1, group, &[]);
@@ -491,8 +507,6 @@ impl Renderer {
                 }
             }
         }
-        stats.calls += 1;
-        stats.triangles += 1;
     }
 
     /// Свечение, итоговый проход, рука и интерфейс

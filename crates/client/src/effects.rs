@@ -13,6 +13,7 @@ use dreamland_core::world::biomes::BIOMES;
 
 use crate::light::Rgb;
 use crate::particles::{Kind, Pool};
+use crate::poop::{Lump, SPLAT_TIME, SPLATS, Splat};
 use crate::props::hex;
 use crate::season::Season;
 use crate::session::Cue;
@@ -94,6 +95,9 @@ pub struct Effects {
     pub smoulders: Vec<(Cell, f64)>,
     bits: Vec<Bit>,
     eggs: Vec<Egg>,
+    /// Какашки в полёте и следы от них
+    pub poops: Vec<Lump>,
+    pub splats: Vec<Splat>,
     /// Первая свободная клетка под небом
     roofs: HashMap<(i32, i32), i32>,
     pub biome: usize,
@@ -121,6 +125,8 @@ impl Default for Effects {
             smoulders: Vec::new(),
             bits: Vec::new(),
             eggs: Vec::new(),
+            poops: Vec::new(),
+            splats: Vec::new(),
             roofs: HashMap::new(),
             biome: 0,
             look: 0.0,
@@ -190,10 +196,32 @@ impl Effects {
         self.roofs.clear();
         self.bits.clear();
         self.eggs.clear();
+        self.poops.clear();
+        self.splats.clear();
     }
 
     pub fn egg(&mut self, at: Point, speed: Point) {
         self.eggs.push(Egg { at, speed, t: 0.0 });
+    }
+
+    /// Какашка долетела: где — знает сервер. Летевшая рядом исчезает, во все стороны — брызги
+    pub fn mess(&mut self, at: Point, random: &mut Mulberry32) {
+        let near = self.poops.iter().enumerate().map(|(i, l)| (i, l.at.distance(at))).min_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((i, _)) = near.filter(|n| n.1 < 4.0) {
+            self.poops.remove(i);
+        }
+        for color in [0x6e_4031, 0x92_603f, 0x4a_2628].into_iter().cycle().take(14) {
+            let mut spread = || (random.next() - 0.5) * 0.7;
+            let at = Point::new(at.x + spread(), at.y + spread(), at.z + spread());
+            self.bits.push(Bit { at, t: 0.0, color: hex(color), heart: false });
+        }
+    }
+
+    pub fn splat(&mut self, at: Point, face: usize) {
+        if self.splats.len() >= SPLATS {
+            self.splats.remove(0);
+        }
+        self.splats.push(Splat { at, face, t: 0.0 });
     }
 
     /// Крошки еды у рта
@@ -297,6 +325,18 @@ impl Effects {
         }
         self.bits(dt);
         self.fly(dt, m.w);
+        for l in &mut self.poops {
+            l.t += dt;
+            l.speed.y -= GRAVITY * dt;
+            l.at = Point::new(l.at.x + l.speed.x * dt, l.at.y + l.speed.y * dt, l.at.z + l.speed.z * dt);
+        }
+        // Упёрлась — ждём слова сервера уже без неё
+        self.poops.retain(|l| {
+            let b = m.w.at(l.at.x, l.at.y, l.at.z);
+            l.t < 6.0 && !solid(b) && !is_liquid(b)
+        });
+        self.splats.iter_mut().for_each(|s| s.t += dt);
+        self.splats.retain(|s| s.t < SPLAT_TIME);
     }
 
     /// Капли и снежинки: каждая ходит по своему кругу вокруг камеры

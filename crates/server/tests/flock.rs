@@ -31,6 +31,7 @@ fn told(e: &Effect) -> Option<Value> {
         Effect::Egg(e) => json!(["egg", e.id, e.at.x, e.at.y, e.at.z, e.speed.x, e.speed.y, e.speed.z]),
         Effect::Spend { slot, give } => json!(["spend", slot, give]),
         Effect::Drop(p, st) => json!(["drop", p, st.item.name(), st.n]),
+        Effect::Dung { .. } => unreachable!("прежние коровы этого не умели"),
         Effect::Dirty => return None,
     })
 }

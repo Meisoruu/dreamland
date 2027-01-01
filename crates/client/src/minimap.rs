@@ -34,7 +34,12 @@ fn byte(v: f64) -> u8 {
 }
 
 /// Средний цвет верхней плитки каждого блока; зелень приглушена, иначе луг сплошным пятном режет глаз
-static COLORS: LazyLock<Vec<Rgb>> = LazyLock::new(|| (0..tables().tile_of.len()).map(|id| color_of(id as Id)).collect());
+static COLORS: LazyLock<Vec<Rgb>> = LazyLock::new(|| {
+    let list = (0..tables().tile_of.len()).map(|id| color_of(id as Id)).collect();
+    #[cfg(test)]
+    let list = tests::old_colors(list);
+    list
+});
 
 fn color_of(id: Id) -> Rgb {
     if id == AIR {
@@ -358,7 +363,7 @@ const _: () = assert!(TILE_PX == 32);
 mod tests {
     use std::collections::HashMap;
 
-    use dreamland_core::blocks::BEDROCK;
+    use dreamland_core::blocks::{BEDROCK, GRASS, SAND};
     use dreamland_core::config::HEIGHT;
     use dreamland_core::world::generator::{Features, Generator};
     use serde_json::Value;
@@ -370,15 +375,27 @@ mod tests {
         Sha256::digest(bytes)[..8].iter().map(|v| format!("{v:02x}")).collect()
     }
 
+    fn golden() -> Value {
+        let packed = include_bytes!("../../../golden/minimap.json.gz");
+        serde_json::from_reader(flate2::read::GzDecoder::new(&packed[..])).unwrap()
+    }
+
+    /// Блоки с тех пор перерисованы. Чтобы сверять саму карту, в проверках цвета — прежние
+    pub(super) fn old_colors(mut list: Vec<Rgb>) -> Vec<Rgb> {
+        for (id, c) in golden()["colors"].as_array().unwrap().iter().enumerate().skip(1) {
+            list[id] = [0, 1, 2].map(|k| c[k].as_f64().unwrap());
+        }
+        list
+    }
+
     /// Плитки, вид сверху, пещеры, метки и часы — как в прежней игре (golden/minimap.mjs)
     #[test]
     fn same_as_the_old_map() {
-        let packed = include_bytes!("../../../golden/minimap.json.gz");
-        let want: Value = serde_json::from_reader(flate2::read::GzDecoder::new(&packed[..])).unwrap();
+        let want = golden();
         let int = |v: &Value| v.as_i64().unwrap() as i32;
-        for (id, c) in want["colors"].as_array().unwrap().iter().enumerate().skip(1) {
-            let c = [0, 1, 2].map(|k| c[k].as_f64().unwrap());
-            assert_eq!(block_color(id as Id), c, "{}", tables().blocks[id].name);
+        // Дёрн и песок не перерисованы: их цвет считается из рисунка и обязан совпасть
+        for id in [GRASS, SAND] {
+            assert_eq!(color_of(id), block_color(id), "{}", tables().blocks[id as usize].name);
         }
         for area in want["areas"].as_array().unwrap() {
             let features = Features { land: 2, trees: true, version: 3, flora: true };

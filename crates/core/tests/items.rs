@@ -3,8 +3,8 @@
 
 mod common;
 
-use common::json;
-use dreamland_core::blocks::Id;
+use common::{SWAPPED, json};
+use dreamland_core::blocks::{Id, is_free, tables};
 use dreamland_core::items::gear::{self, GEAR, WORN_NAMES, abilities, clean_worn, fire_rules, softened};
 use dreamland_core::items::inventory::{Action, Inventory, clean_stack, pack_stack};
 use dreamland_core::items::stations::{self, RECIPES as STATION_RECIPES, Station};
@@ -36,14 +36,22 @@ fn crc32(data: &[u8]) -> u32 {
     crc.sum()
 }
 
+/// Чего в прежней игре нет: алмазы, саженцы, шкура медведя и ковёр, какашка
+fn known(id: &str) -> bool {
+    !id.starts_with("diamond") && !id.ends_with("_sapling") && !id.starts_with("bear_") && id != "poop"
+}
+
 #[test]
 fn list_matches() {
     let want = json("tables.json");
     let theirs = want["items"]["ITEMS"].as_object().unwrap();
-    // Новое, чего в прежней игре нет: алмазы и саженцы
-    let ours = |i: &&items::Info| !i.id.starts_with("diamond") && !i.id.ends_with("_sapling");
-    assert_eq!(items::all().iter().filter(ours).map(|i| &i.id).collect::<Vec<_>>(), theirs.keys().collect::<Vec<_>>());
-    for (mine, theirs) in items::all().iter().filter(ours).zip(theirs.values()) {
+    let ours = |i: &&items::Info| known(&i.id);
+    let theirs: Vec<_> = theirs.iter().filter(|i| known(i.0)).collect();
+    assert_eq!(
+        items::all().iter().filter(ours).map(|i| &i.id).collect::<Vec<_>>(),
+        theirs.iter().map(|i| i.0).collect::<Vec<_>>()
+    );
+    for (mine, (_, theirs)) in items::all().iter().filter(ours).zip(theirs) {
         let mut o = json!({ "id": mine.id, "title": mine.title, "max": mine.max });
         if let Some(b) = mine.block {
             o["block"] = json!(b);
@@ -94,7 +102,7 @@ fn recipes_match() {
     let how: Vec<Value> = HOW_TO.iter().map(|h| json!({ "icon": h.0, "text": h.1 })).collect();
     assert!(same(&json!(how), &want["items"]["HOW_TO"]), "{} {}", json!(how), want["items"]["HOW_TO"]);
     let theirs = list(&want["stations"]["STATION_RECIPES"]);
-    let known: Vec<_> = STATION_RECIPES.iter().filter(|r| !r.id.starts_with("diamond")).collect();
+    let known: Vec<_> = STATION_RECIPES.iter().filter(|r| known(r.id.as_ref())).collect();
     assert_eq!(known.len(), theirs.len());
     for (r, t) in known.into_iter().zip(theirs) {
         let o = json!({ "id": r.id, "station": r.station.name(), "title": r.title,
@@ -145,6 +153,9 @@ fn digging_matches() {
     let tools: Vec<Option<Item>> = list(&want["tools"]).iter().map(item).collect();
     for (id, row) in list(&want["drops"]).iter().enumerate() {
         let id = id as Id;
+        if is_free(id) {
+            continue; // здесь были кристаллы
+        }
         for (&tool, cell) in tools.iter().zip(list(row)) {
             // Прежняя игра давала любую руду любой кирке; теперь слабая кирка не лучше руки
             let weak = matches!(
@@ -167,7 +178,7 @@ fn digging_matches() {
         assert_eq!(json!(Item::of_block(id).map(Item::name)), want["ofBlock"][id as usize], "{}", items::name_of(id));
     }
     for (i, row) in
-        Item::list().filter(|i| !i.name().starts_with("diamond") && !i.name().ends_with("_sapling")).zip(list(&want["byItem"]))
+        Item::list().filter(|i| known(i.name())).zip(list(&want["byItem"]).iter().filter(|r| known(r[0].as_str().unwrap())))
     {
         let drink = i.info().dirty.map(|d| if d { "dirty" } else { "clean" });
         let block = i.block().map_or(-1, i32::from);
@@ -218,7 +229,9 @@ fn clicks_match() {
                 let theirs: Vec<_> = step[2].as_array().into_iter().flatten().filter(|v| !v.is_number()).cloned().collect();
                 assert_eq!(out, theirs, "{what}");
             }
-            assert_eq!(u64::from(crc32(inv.pack().to_string().as_bytes())), step[3].as_u64().unwrap(), "{what}\n{}", inv.pack());
+            // Сумма снята с прежних имён
+            let text = SWAPPED.iter().fold(inv.pack().to_string(), |t, (was, now)| t.replace(now, was));
+            assert_eq!(u64::from(crc32(text.as_bytes())), step[3].as_u64().unwrap(), "{what}\n{text}");
             let id = Item::of(step[4].as_str().unwrap());
             assert_eq!(json!([inv.room(id), inv.count(id)]), json!([step[5], step[6]]), "{what}");
         }
@@ -413,6 +426,24 @@ fn deep_ores_need_a_strong_pickaxe() {
 }
 
 /// Саженец выпадает из листвы своей породы, редко, но палки и яблоки от этого реже не стали
+/// Шкура медведя и шерсть — ковёр; снимается он рукой и целиком, сколько бы клеток ни занимал
+#[test]
+fn a_bear_hide_makes_a_rug() {
+    let mut inv = Inventory::default();
+    for (name, n) in [("bear_hide", 2), ("wool", 1)] {
+        inv.add(Stack::of(name, n));
+    }
+    assert!(stations::craft(&mut inv, Station::Workbench, "bear_rug", false));
+    assert!(!stations::can_craft(&inv, Station::Workbench, "bear_rug", false), "шерсть кончилась");
+    let has = |name: &str| inv.slots.iter().flatten().filter(|s| s.item.name() == name).map(|s| s.n).sum::<u32>();
+    assert_eq!((has("bear_rug"), has("bear_hide"), has("wool")), (1, 1, 0));
+    let mut r = Mulberry32::new(1);
+    for (id, _) in tables().home.iter().enumerate().filter(|(_, h)| h.as_ref().is_some_and(|h| h.rug)) {
+        assert_eq!(drops(id as Id, None, &mut r), [Stack::of("bear_rug", 1)]);
+        assert!(break_time(id as Id, None) < 0.5 && tables().solid[id] == 0);
+    }
+}
+
 #[test]
 fn leaves_drop_their_sapling() {
     use dreamland_core::blocks::tables;

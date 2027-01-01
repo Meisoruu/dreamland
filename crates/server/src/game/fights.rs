@@ -156,6 +156,7 @@ impl Game {
                 Event::Drop { at, items } => self.drop_at(cell_of(at), &items),
                 Event::Hurt { kind, player, damage, dir, power } => self.enemy_hurt(player, kind, damage, dir, power),
                 Event::Sheep { id, at, dead } => self.sheep_hurt(id, at, dead.map(|a| *a)),
+                Event::Dung { at, speed } => self.dung(at, speed),
                 Event::Dirty => self.dirty(),
             }
         }

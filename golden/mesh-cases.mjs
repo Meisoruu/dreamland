@@ -9,7 +9,7 @@ export const CASES = {
   sea: nature(777, -4, 16), spring: nature(1234, 1, 13), beach: nature(20, -16, 4), red_sand: nature(1234, 10, -8), cactus: nature(777, -16, -16),
   mine: nature(1234, -8, 14), rails: nature(20, 6, -7), lava: nature(20, 12, 11), magma: nature(20, 1, 14),
   old1: nature(20, 0, 0, [false, 1, false, 1]), old3: nature(20, 3, -2, [true, 2, false, 1]), old5: nature(1234, -3, 5, [true, 3, true, 1]),
-  // Все 310 блоков вперемешку: россыпью (видны все стороны) и плотно (все сочетания соседей)
+  // Все 308 блоков вперемешку: россыпью (видны все стороны) и плотно (все сочетания соседей)
   every_sparse: mix(1, 1, 14, 0.2, '*'), every_dense: mix(2, 0, 7, 0.75, '*'),
   edges: mix(3, 2, 2, 0.35, 'grass', 'sand', 'gravel', 'dirt', 'sand', 'grass', 'gravel'),
   water_mix: mix(4, 1, 14, 0.8, ...WATER, 'stone', 'sand', 'glass', 'ice', 'lily_pad'),

@@ -1,8 +1,8 @@
 //! Игрок: ходьба, прыжки, подъём на уступ, плавание, полёт и столкновения с блоками.
 
 use super::{box_free, climb};
-use crate::blocks::shapes::{Aabb, Blocks, for_each_box, intersects, wet_at};
-use crate::blocks::{AIR, CACTUS, Id, WATER, is_water, liquid_height, tables};
+use crate::blocks::shapes::{Aabb, Blocks, for_each_box, intersects, lava_at, wet_at};
+use crate::blocks::{AIR, CACTUS, ICE, Id, WATER, is_lava, is_water, lava_height, liquid_height, tables};
 use crate::config::{EDGE_DROP, HEIGHT, PLAYER_HALF_W as HALF_W, PLAYER_HEIGHT, WORLD_LIMIT, body_height, speed as SPEED};
 use crate::math::{Point, exp, floor, hypot2, sign, sin};
 use crate::survival::SURVIVAL;
@@ -15,6 +15,14 @@ const JUMP_SPEED: f64 = 8.6;
 const CLING_SPEED: f64 = 1.8;
 /// Столько без упора в край, с, — и он больше не держит
 const CLING_TIME: f64 = 0.15;
+/// Как быстро шаг набирает скорость и останавливается, 1/с: на земле и на льду
+const GRIP: f64 = 14.0;
+const ICE_GRIP: f64 = 1.8;
+const LAVA_GRIP: f64 = 3.0;
+/// В лаве: как быстро всплывает и тонет, блоков в секунду, и рывок, с которым вылезает на берег
+const LAVA_RISE: f64 = 1.2;
+const LAVA_SINK: f64 = 0.9;
+const LAVA_LEAP: f64 = 4.8;
 /// Самый длинный шаг за подшаг, чтобы не проскакивать сквозь блоки
 const STEP: f64 = 0.4;
 
@@ -66,7 +74,11 @@ pub struct Player {
     pub pitch: f64,
     pub on_ground: bool,
     pub in_water: bool,
+    /// Плывёт в лаве: она вязкая — медленно разгоняет, медленно и тонешь
+    pub in_lava: bool,
     pub hit_wall: bool,
+    /// Едет по льду, не перебирая ногами
+    pub sliding: bool,
     pub target_speed: f64,
     /// Снаряжение: во сколько раз быстрее шаг и бег
     pub pace: f64,
@@ -108,7 +120,9 @@ impl Default for Player {
             old_edge: false,
             on_ground: false,
             in_water: false,
+            in_lava: false,
             hit_wall: false,
+            sliding: false,
             target_speed: SPEED::WALK,
             pace: 1.0,
             exhausted: false,
@@ -162,6 +176,7 @@ impl Player {
         }
         let p = self.pos;
         self.in_water = wet_at(w, p.x, p.y + 0.12, p.z) || wet_at(w, p.x, p.y + self.height() * 0.55, p.z);
+        self.in_lava = !self.in_water && (lava_at(w, p.x, p.y + 0.12, p.z) || lava_at(w, p.x, p.y + self.height() * 0.55, p.z));
 
         // Направление движения относительно взгляда (камера смотрит вдоль −Z)
         let (mut f, mut s) = (input.forward, input.strafe);
@@ -179,18 +194,20 @@ impl Player {
             self.fly = false; // хост запретил полёт — падаем
         }
         // Отпустили Shift — встаём, только если над головой есть место
-        let want_crouch = input.sneak && !self.fly && !self.in_water;
+        let want_crouch = input.sneak && !self.fly && !self.afloat();
         if want_crouch {
             self.crouch = true;
         } else if self.crouch && self.can_stand(w) {
             self.crouch = false;
         }
         // Подкрадывание: в приседе на земле — медленный шаг; с Shift ещё и с края блока не упасть
-        let sneaking = self.crouch && !self.fly && !self.in_water && self.on_ground;
+        let sneaking = self.crouch && !self.fly && !self.afloat() && self.on_ground;
         let speed = if self.fly {
             if input.sprint { SPEED::FLY_SPRINT } else { SPEED::FLY }
         } else if self.in_water {
             SPEED::SWIM * self.pace.min(1.0) // в воде сапоги не помогают, а панцирь тянет
+        } else if self.in_lava {
+            SPEED::LAVA * self.pace.min(1.0)
         } else {
             self.pace
                 * if sneaking {
@@ -202,10 +219,16 @@ impl Player {
                 }
         };
         self.target_speed = speed;
+        let ice = self.on_ground && !self.fly && w.loaded(floor(p.x), floor(p.y - 0.05), floor(p.z)) == Some(ICE);
+        self.sliding = ice && !moving;
         let accel = if self.fly {
             10.0
+        } else if self.in_lava {
+            LAVA_GRIP
+        } else if ice {
+            ICE_GRIP
         } else if self.on_ground {
-            14.0
+            GRIP
         } else if self.in_water {
             6.0
         } else {
@@ -218,7 +241,7 @@ impl Player {
         if !input.jump {
             self.spent = false;
         }
-        if self.climb.is_some() && (self.fly || self.in_water || want_crouch || input.forward < 0.0 || self.climbed(speed)) {
+        if self.climb.is_some() && (self.fly || self.afloat() || want_crouch || input.forward < 0.0 || self.climbed(speed)) {
             self.climb = None;
         }
         if self.on_ground {
@@ -236,6 +259,13 @@ impl Player {
                 self.swim(w, dt, wx, wz, moving);
             } else {
                 self.vel.y = ((self.vel.y - 9.0 * dt) * exp(-3.0 * dt)).max(-3.5);
+            }
+        } else if self.in_lava {
+            if input.jump {
+                self.swim(w, dt, wx, wz, moving);
+            } else {
+                let v = self.vel.y.max(-4.0 * LAVA_SINK); // упал с высоты — вязнет сразу
+                self.vel.y = v - (v + LAVA_SINK) * (1.0 - exp(-4.0 * dt));
             }
         } else {
             self.vel.y = (self.vel.y - GRAVITY * dt).max(-55.0);
@@ -322,19 +352,27 @@ impl Player {
         self.last_y = Some(self.pos.y);
     }
 
+    /// Держит ли его вода или лава
+    fn afloat(&self) -> bool {
+        self.in_water || self.in_lava
+    }
+
     /// Плывёт с зажатым прыжком: держится у поверхности, у берега вылезает
     fn swim(&mut self, w: &(impl Blocks + ?Sized), dt: f64, wx: f64, wz: f64, moving: bool) {
         let p = self.pos;
         let at = |x, y, z| w.loaded(x, y, z).unwrap_or(AIR);
         let (x, z) = (floor(p.x), floor(p.z));
-        let from = if wet_at(w, p.x, p.y + 0.12, p.z) { 0.12 } else { self.height() * 0.55 };
+        let lava = self.in_lava;
+        let feet = if lava { lava_at(w, p.x, p.y + 0.12, p.z) } else { wet_at(w, p.x, p.y + 0.12, p.z) };
+        let from = if feet { 0.12 } else { self.height() * 0.55 };
         let mut y = floor(p.y + from);
-        while f64::from(y) < p.y + 2.0 && is_water(at(x, y + 1, z)) {
+        while f64::from(y) < p.y + 2.0 && if lava { is_lava(at(x, y + 1, z)) } else { is_water(at(x, y + 1, z)) } {
             y += 1;
         }
         let b = at(x, y, z);
         let h = tables().home[b as usize].as_ref();
         let level = match h {
+            _ if lava => lava_height(b, AIR),
             Some(h) if h.up => 0.5,
             Some(h) if h.wet != 0 => liquid_height(WATER, AIR),
             _ => liquid_height(b, AIR),
@@ -343,17 +381,18 @@ impl Player {
         self.float_time += dt;
         // Ноги на 0.75 ниже поверхности: голова и плечи над водой, а блок на клетку глубже проходит под ногами
         let target = 0.75 + 0.05 * sin(self.float_time * 3.5);
-        self.vel.y += ((((surface - p.y) - target) * 4.0).min(3.0) - self.vel.y) * (1.0 - exp(-dt * 10.0));
+        let (rise, rate, leap) = if lava { (LAVA_RISE, 4.0, LAVA_LEAP) } else { (3.0, 10.0, 6.0) };
+        self.vel.y += ((((surface - p.y) - target) * 4.0).min(rise) - self.vel.y) * (1.0 - exp(-dt * rate));
         // Упёрлись в берег или в блок под водой: подтягиваемся на него, если там есть место
         if self.hit_wall && moving && self.shore(w, wx, wz, surface) {
-            self.vel.y = 6.0;
+            self.vel.y = leap;
         }
     }
 
     /// Высота падения — от самой высокой точки до земли. Полёт и вода его обрывают
     fn track_fall(&mut self, w: &(impl Blocks + ?Sized)) {
         let p = self.pos;
-        let wet = self.in_water || wet_at(w, p.x, p.y + 0.12, p.z);
+        let wet = self.afloat() || wet_at(w, p.x, p.y + 0.12, p.z) || lava_at(w, p.x, p.y + 0.12, p.z);
         if self.fly || wet {
             self.top = p.y;
             self.stood = p.y;
@@ -377,7 +416,7 @@ impl Player {
             || push < 0.3
             || self.crouch
             || self.fly
-            || self.in_water
+            || self.afloat()
             || v.y < -climb::FALL
         {
             return;
@@ -455,13 +494,14 @@ impl Player {
     /// Shift отпущен, а край ещё держит: пока игрок стоит, и пока не отпущена клавиша, с которой он в край упирался.
     /// Нажал её заново, пошёл в другую сторону, прыгнул или его толкнули — обычная ходьба
     fn clinging(&mut self, _dt: f64, input: &Input, was_ground: bool) -> bool {
+        let afloat = self.afloat();
         let Some(c) = &mut self.cling else { return false };
         let v = self.vel;
         let moving = input.forward != 0.0 || input.strafe != 0.0;
         let same = sign(input.forward) == sign(c.f) && sign(input.strafe) == sign(c.s);
         let holds = was_ground
             && !self.fly
-            && !self.in_water
+            && !afloat
             && v.y <= 0.0
             && if moving { same && c.t < CLING_TIME } else { hypot2(v.x, v.z) < CLING_SPEED };
         if !holds {
@@ -621,6 +661,22 @@ impl Player {
             }
         }
         None
+    }
+
+    /// Касается ли лавы хоть краем тела; лава ниже ног не в счёт
+    pub fn touching_lava(&self, w: &(impl Blocks + ?Sized)) -> bool {
+        let (p, e) = (self.pos, 0.02);
+        for y in floor(p.y - e)..=floor(p.y + self.height()) {
+            for z in floor(p.z - HALF_W - e)..=floor(p.z + HALF_W + e) {
+                for x in floor(p.x - HALF_W - e)..=floor(p.x + HALF_W + e) {
+                    let id = w.loaded(x, y, z).unwrap_or(AIR);
+                    if is_lava(id) && p.y - e < f64::from(y) + lava_height(id, w.loaded(x, y + 1, z).unwrap_or(AIR)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
     }
 
     /// Контакт с низкой моделью из коробок; учитывает небольшое касание верхней грани

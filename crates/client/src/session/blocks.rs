@@ -19,6 +19,7 @@ use dreamland_core::survival::SURVIVAL;
 
 use super::{BAR, Dig, Hold, Life, Session, Window, middle};
 use crate::camera::View;
+use crate::flask::is_food;
 use crate::hand::like_stone;
 use crate::particles::Kind;
 use crate::season::{Bite, chew_sound};
@@ -271,9 +272,12 @@ impl Session {
             return;
         }
         let held = self.held();
-        if let Some(item) = held.filter(|i| ["bucket", "water_bucket", "egg", "wheat", "seeds"].contains(&i.name())) {
+        if let Some(item) = held.filter(|i| ["bucket", "water_bucket", "egg", "poop", "wheat", "seeds"].contains(&i.name())) {
             self.me.gesture.start(held, true);
             self.holding = Some(Hold::Swing(item, 0.0));
+        }
+        if op == FarmOp::Throw {
+            self.send_move(false); // лететь — куда смотрит сейчас, а взгляд сервер узнаёт не каждый кадр
         }
         self.link.send(FromClient::Farm { slot: self.selected, op });
     }
@@ -307,7 +311,12 @@ impl Session {
         {
             return self.farm(FarmOp::Fill([w.x, w.y, w.z]), repeat);
         }
-        if name == "egg" && !sneak {
+        // Какашкой удобряют то, что растёт; во всё остальное её бросают
+        let grows = self
+            .target
+            .filter(|_| self.life.is_none())
+            .is_some_and(|t| is_sapling(t.block) || tables().farm[t.block as usize].as_ref().is_some_and(|f| f.crop.is_some()));
+        if !sneak && (name == "egg" || (name == "poop" && !grows)) {
             return self.farm(FarmOp::Throw, repeat);
         }
         if let Some(t) = self.target.filter(|_| self.life.is_none()) {
@@ -344,7 +353,7 @@ impl Session {
                 && (farm
                     .is_some_and(|f| f.crop.is_some() || ["pot", "composter", "trough"].contains(&f.item) || (f.soil && seed))
                     || (b == CAMPFIRE_LIT && raw.is_some())
-                    || (name == "fertilizer" && is_sapling(b)))
+                    || (["fertilizer", "poop"].contains(&name) && is_sapling(b)))
             {
                 return self.farm(FarmOp::Touch(cell), repeat);
             }
@@ -375,7 +384,7 @@ impl Session {
         if !on {
             self.farming = false;
         }
-        let food = self.held().filter(|i| i.info().good.is_some());
+        let food = self.held().filter(|&i| is_food(i));
         let eats = food.filter(|_| on && !self.farming && self.bed.is_none());
         for b in self.season.eat(dt, eats, self.selected) {
             match b {
@@ -512,7 +521,7 @@ impl Session {
         let free = now == AIR || is_water(now);
         if let Some(h) = home {
             let same = h.slab && tb.home[now as usize].as_ref().is_some_and(|n| n.item == h.item);
-            if !(merge || free || same) || (h.torch && normal[1] == -1) {
+            if !(merge || free || same) || ((h.torch || h.rug) && normal[1] == -1) {
                 return;
             }
             let wall = DIR.iter().position(|d| [d[0], d[1]] == [-normal[0], -normal[2]]);

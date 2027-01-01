@@ -255,7 +255,9 @@ fn gear_can_be_made_in_survival() {
             }
         }
     }
-    assert!(!have.contains("crystal"), "кристаллов в мире нет");
+    for name in ["crystal", "amethyst"] {
+        assert!(Item::find(name).is_none(), "{name}: из игры убран");
+    }
     for g in &GEAR {
         assert!(have.contains(g.id), "{}: не из чего сделать", g.id);
     }
@@ -405,6 +407,23 @@ fn gear_abilities() {
     };
     let (without, with) = (burn(&bare), burn(&plate));
     assert!(without.1 && !with.1 && with.0 > 0 && with.0 * 3 < without.0, "{with:?} против {without:?}");
+}
+
+/// От лавы вспыхивает в первый же миг; вынырнул и нырнул снова — второй раз сразу не обжигает
+#[test]
+fn lava_sets_on_fire_at_once() {
+    let cfg = &SURVIVAL.fire;
+    let mut b = Burning::default();
+    b.ignite(cfg);
+    let first = b.step(0.01, true, false, cfg);
+    assert_eq!((first.hits, first.burning), (vec![cfg.contact_damage], true));
+    b.step(0.01, false, false, cfg);
+    b.ignite(cfg);
+    let again = b.step(0.01, true, false, cfg);
+    assert!(again.hits.is_empty() && again.burning);
+    // Костёр, как и прежде, сначала греет
+    let slow = Burning::default().step(0.01, true, false, cfg);
+    assert!(slow.hits.is_empty() && !slow.burning);
 }
 
 #[test]

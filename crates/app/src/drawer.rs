@@ -220,6 +220,7 @@ pub struct Still {
     pub sway: f64,
     pub fov: f64,
     pub under: bool,
+    pub lava: bool,
     pub level: Level,
 }
 
@@ -261,7 +262,7 @@ impl Drawer {
         let wind = s.clouds.weather.wind(&s.weather, s.clock());
         self.sway += dt * (1.2 + wind[0].hypot(wind[1]).min(15.0) * 0.12);
         let c = &s.camera;
-        let far = (f64::from(s.world.radius) - 0.5) * CHUNK as f64 * (1.0 - 0.32 * s.season.rain);
+        let far = s.reach();
         let [near, end] = s.cave.fog();
         View {
             eye: DVec3::new(c.at.x, c.at.y, c.at.z),
@@ -274,10 +275,12 @@ impl Drawer {
             sway_time: self.sway,
             wind,
             under: s.underwater(),
+            lava: s.in_lava(),
             fog: [far * 0.55 * near, far * end],
             haze: 1.0 - s.cave.fade,
             sea: f64::from(s.world.generator.sea),
             wisps,
+            swim: s.smear.map_or(0.0, dreamland_client::poop::sway),
         }
     }
 
@@ -323,6 +326,7 @@ impl Drawer {
                     let lift = self.props.lift(item);
                     s.drops.lift.insert(item, lift);
                 }
+                self.props.high = f64::from(size.1) * scene.quality.scale as f64;
                 self.props.world(s, &mut self.cast, &mut self.lines);
                 if shell.open {
                     self.lines.clear(); // под паузой нет ни контура блока, ни руки
@@ -388,10 +392,12 @@ impl Drawer {
                 sway_time: s.sway,
                 wind: s.wind,
                 under: s.under,
+                lava: s.lava,
                 fog: [far * 0.55, far],
                 haze: 1.0,
                 sea,
                 wisps: clouds == "live",
+                swim: 0.0,
             },
             quality: quality(s.level),
             glows: Vec::new(),
@@ -473,10 +479,12 @@ fn nowhere() -> View {
         sway_time: 0.0,
         wind: [0.0; 2],
         under: false,
+        lava: false,
         fog: [55.0, 100.0],
         haze: 1.0,
         sea: 0.0,
         wisps: false,
+        swim: 0.0,
     }
 }
 

@@ -89,10 +89,11 @@ const LIGHTS: [Craft; 2] = [
     ("gold_blade", "Сумрачный клинок", ("dusk_blade", 1), &[("gold_ingot", 2), ("abyss_ore", 1), ("stick", 1)]),
 ];
 
-const HOUSE: [Craft; 12] = [
+const HOUSE: [Craft; 13] = [
     ("chest", "Сундук", ("chest", 1), &[("planks", 8)]),
     ("door", "Дубовая дверь", ("door", 1), &[("planks", 6)]),
     ("bed", "Кровать", ("bed", 1), &[("planks", 3), ("wool", 3)]),
+    ("bear_rug", "Ковёр из шкуры медведя", ("bear_rug", 1), &[("bear_hide", 1), ("wool", 1)]),
     ("torch", "Факел", ("torch", 4), &[("stick", 1), ("coal", 1)]),
     ("fence", "Забор", ("fence", 3), &[("planks", 4), ("stick", 2)]),
     ("gate", "Калитка", ("gate", 1), &[("planks", 2), ("stick", 4)]),

@@ -75,6 +75,8 @@ pub struct CloudsGpu {
     list: Vec<u32>,
     pub group: Option<wgpu::BindGroup>,
     pub count: u32,
+    /// Высота нижнего края
+    pub low: f64,
 }
 
 impl CloudsGpu {
@@ -87,6 +89,7 @@ impl CloudsGpu {
             list: Vec::new(),
             group: None,
             count: 0,
+            low: 0.0,
         }
     }
 
@@ -106,6 +109,7 @@ impl CloudsGpu {
             }
         }
         self.count = self.list.len() as u32;
+        self.low = c.corner.y + f64::from(MIDDLE - HALF);
         let data = CloudData {
             origin: (c.corner - view.eye).as_vec3().into(),
             cell: c.cell as f32,

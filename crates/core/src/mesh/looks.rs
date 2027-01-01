@@ -62,6 +62,11 @@ pub fn looks() -> &'static Looks {
     &LOOKS
 }
 
+/// Сложил ли такой блок сам мир: земля, песок, снег, камень
+pub fn natural(id: Id) -> bool {
+    id == ICE || LOOKS.merge[id as usize]
+}
+
 fn build() -> Looks {
     let t = tables();
     let tile = |name: &str| TILE_NAMES.iter().position(|&n| n == name).unwrap_or_else(|| panic!("нет плитки {name}")) as u16;
@@ -122,8 +127,8 @@ fn build() -> Looks {
     l
 }
 
-/// Из чего мир сложен сам. Доски, кирпич, брёвна и стекло остаются с ровными краями
-const NATURAL: [Id; 30] = [
+/// Из чего мир сложен сам. Доски, кирпич, брёвна и стекло остаются с ровными краями. Лёд прозрачный — тоже
+const NATURAL: [Id; 29] = [
     GRASS,
     DIRT,
     ROOTED_DIRT,
@@ -132,7 +137,6 @@ const NATURAL: [Id; 30] = [
     BOG_GRASS,
     SNOWY_GRASS,
     SNOW,
-    ICE,
     MUD,
     SAND,
     RED_SAND,

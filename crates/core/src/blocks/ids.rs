@@ -268,8 +268,8 @@ pub const MAGMA: Id = 261;
 pub const LAVA: Id = 262;
 pub const LAVA_RUN: Id = 263;
 pub const LAVA_THIN: Id = 264;
-pub const CRYSTAL: Id = 265;
-pub const AMETHYST: Id = 266;
+pub const FREE_1: Id = 265;
+pub const FREE_2: Id = 266;
 pub const ROOTS: Id = 267;
 pub const RAIL: Id = 268;
 pub const LANTERN: Id = 269;
@@ -328,6 +328,22 @@ pub const BIRCH_SAPLING: Id = 321;
 pub const SPRUCE_SAPLING: Id = 322;
 pub const ACACIA_SAPLING: Id = 323;
 pub const WILLOW_SAPLING: Id = 324;
+pub const BEAR_RUG: Id = 325;
+pub const BEAR_RUG_1_0: Id = 326;
+pub const BEAR_RUG_2_0: Id = 327;
+pub const BEAR_RUG_3_0: Id = 328;
+pub const BEAR_RUG_0_1: Id = 329;
+pub const BEAR_RUG_1_1: Id = 330;
+pub const BEAR_RUG_2_1: Id = 331;
+pub const BEAR_RUG_3_1: Id = 332;
+pub const BEAR_RUG_0_2: Id = 333;
+pub const BEAR_RUG_1_2: Id = 334;
+pub const BEAR_RUG_2_2: Id = 335;
+pub const BEAR_RUG_3_2: Id = 336;
+pub const BEAR_RUG_0_3: Id = 337;
+pub const BEAR_RUG_1_3: Id = 338;
+pub const BEAR_RUG_2_3: Id = 339;
+pub const BEAR_RUG_3_3: Id = 340;
 
 /// Плитки атласа
 pub mod tile {
@@ -418,8 +434,8 @@ pub mod tile {
     pub const LAVA: u16 = 84;
     pub const LAVA_RUN: u16 = 85;
     pub const LAVA_THIN: u16 = 86;
-    pub const CRYSTAL: u16 = 87;
-    pub const AMETHYST: u16 = 88;
+    pub const FREE_1: u16 = 87;
+    pub const FREE_2: u16 = 88;
     pub const ROOTS: u16 = 89;
     pub const RAIL: u16 = 90;
     pub const LANTERN: u16 = 91;
@@ -592,10 +608,20 @@ pub mod tile {
     pub const BLOOM_SPRUCE_SAPLING: u16 = 258;
     pub const BLOOM_ACACIA_SAPLING: u16 = 259;
     pub const BLOOM_WILLOW_SAPLING: u16 = 260;
+    pub const BEAR_RUG_HEAD: u16 = 261;
+    pub const BEAR_RUG_HEAD_1: u16 = 262;
+    pub const BEAR_RUG_HEAD_2: u16 = 263;
+    pub const BEAR_RUG_HEAD_3: u16 = 264;
+    pub const BEAR_RUG_TAIL: u16 = 265;
+    pub const BEAR_RUG_TAIL_1: u16 = 266;
+    pub const BEAR_RUG_TAIL_2: u16 = 267;
+    pub const BEAR_RUG_TAIL_3: u16 = 268;
+    pub const BEAR_RUG_FUR: u16 = 269;
+    pub const BEAR_RUG_DARK: u16 = 270;
 }
 
 /// Имена плиток по порядку номеров
-pub const TILE_NAMES: [&str; 261] = [
+pub const TILE_NAMES: [&str; 271] = [
     "grass_top",
     "grass_side",
     "dirt",
@@ -683,8 +709,8 @@ pub const TILE_NAMES: [&str; 261] = [
     "lava",
     "lava_run",
     "lava_thin",
-    "crystal",
-    "amethyst",
+    "free_1",
+    "free_2",
     "roots",
     "rail",
     "lantern",
@@ -857,4 +883,14 @@ pub const TILE_NAMES: [&str; 261] = [
     "bloom_spruce_sapling",
     "bloom_acacia_sapling",
     "bloom_willow_sapling",
+    "bear_rug_head",
+    "bear_rug_head_1",
+    "bear_rug_head_2",
+    "bear_rug_head_3",
+    "bear_rug_tail",
+    "bear_rug_tail_1",
+    "bear_rug_tail_2",
+    "bear_rug_tail_3",
+    "bear_rug_fur",
+    "bear_rug_dark",
 ];

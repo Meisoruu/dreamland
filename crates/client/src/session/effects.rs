@@ -3,7 +3,8 @@
 use dreamland_core::blocks::home::DIR;
 use dreamland_core::blocks::shapes::Blocks;
 use dreamland_core::blocks::tables;
-use dreamland_core::math::Point;
+use dreamland_core::config::CHUNK;
+use dreamland_core::math::{Point, floor};
 use dreamland_core::mobs::enemies::rules;
 use dreamland_core::protocol::Cell;
 use dreamland_core::survival::fuel;
@@ -15,7 +16,9 @@ use crate::gauge::{self, Gauge};
 use crate::light;
 use crate::particles::Kind;
 use crate::settings::Settings;
-use crate::sounds::{foe, known};
+use crate::sight::Sight;
+use crate::sounds::{foe, foe_rate, known};
+use crate::stranger::Around;
 use crate::world::chunk_of;
 
 /// Дверь поворачивается столько секунд
@@ -23,7 +26,7 @@ const TURN: f64 = 0.32;
 
 impl Session {
     pub(super) fn weather(&mut self, dt: f64, settings: &Settings) {
-        let under = self.underwater();
+        let under = self.underwater() || self.in_lava();
         let Self { world, fx, season, camera, random, cues, roasts, .. } = self;
         let m = Moment {
             dt,
@@ -115,6 +118,32 @@ impl Session {
         self.fx.torches(&torches, c, back.to_array(), dt, &mut self.random);
     }
 
+    /// Человек вдалеке; о нём знает только хозяин, который сам его позвал
+    pub(super) fn far_away(&mut self, dt: f64, sight: &Sight) {
+        let c = self.camera.at;
+        let open = self.world.light(floor(c.x), floor(c.y), floor(c.z)) >= 8;
+        let around = Around {
+            w: &self.world,
+            sight,
+            reach: self.reach(),
+            outside: open && !self.underwater() && !self.dead() && !self.resting(),
+            day: self.day,
+            phase: self.time / self.day_length,
+        };
+        let called = self.stranger.called();
+        self.stranger.update(dt, &around, &mut self.random);
+        if self.stranger.tired() {
+            self.chat.say("Здесь ему негде встать незаметно.");
+        } else if let Some(s) = self.stranger.stand.filter(|_| called && !self.stranger.called()) {
+            self.chat.say(s.about(sight));
+        }
+    }
+
+    /// Докуда виден мир: дождь подвигает туман ближе
+    pub fn reach(&self) -> f64 {
+        (f64::from(self.world.radius) - 0.5) * CHUNK as f64 * (1.0 - 0.32 * self.season.rain)
+    }
+
     pub(super) fn tell_beasts(&mut self, news: Vec<BeastNews>) {
         for n in news {
             match n {
@@ -154,7 +183,7 @@ impl Session {
                     if let Some(name) = foe(kind, event).filter(|_| gain > 0.01) {
                         // Сторона — просто вправо от взгляда, без смягчения
                         let side = self.side(at) / 0.86 * far.max(1.0) / far.max(1e-6);
-                        self.cues.push(Cue::World(name, gain, side));
+                        self.cues.push(Cue::Beast(name, gain, side, foe_rate(kind, event)));
                     }
                 }
             }

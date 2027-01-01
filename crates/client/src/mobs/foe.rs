@@ -18,7 +18,7 @@ pub struct Moment {
     pub at: DVec3,
     pub yaw: f64,
     pub state: State,
-    /// Приём Камнеспина
+    /// Приём Камнеспина или медведя
     pub blow: Option<Blow>,
     /// Сколько уже в этом состоянии, с
     pub age: f64,

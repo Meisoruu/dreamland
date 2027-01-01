@@ -24,8 +24,8 @@ use crate::store::{MAX_MODS, Save, SaveNews, Saved, WorldStore};
 const TICK: Duration = Duration::from_millis(50);
 /// Загрузка мира (и перевод старого формата) — может быть долгой на большом мире
 const START_WAIT: Duration = Duration::from_secs(60);
-/// Последнее сохранение; дольше — не ждём
-const STOP_WAIT: Duration = Duration::from_secs(10);
+/// Последнее сохранение. Диск бывает занят другими: не дождаться — значит потерять последние минуты игры
+const STOP_WAIT: Duration = Duration::from_secs(60);
 const SAVE_WAIT: Duration = Duration::from_secs(5);
 
 /// Событие для потока мира

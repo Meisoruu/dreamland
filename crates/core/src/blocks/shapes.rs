@@ -1,6 +1,6 @@
 //! Столкновения и луч для блоков с несколькими коробками, и где внутри клетки вода.
 
-use super::{AIR, Id, WATER, is_water, liquid_height, tables};
+use super::{AIR, Id, WATER, is_lava, is_water, lava_height, liquid_height, tables};
 use crate::math::{Point, floor, sign};
 
 /// Коробка: x0, y0, z0, x1, y1, z1
@@ -207,7 +207,14 @@ pub fn in_water(get: impl Fn(i32, i32, i32) -> Id, x: f64, y: f64, z: f64) -> bo
     is_water(id) && part < liquid_height(id, get(bx, by + 1, bz))
 }
 
-/// То же для мира; незагруженный чанк — не вода
+/// Точка в лаве, с учётом её высоты в клетке
+pub fn lava_at(w: &(impl Blocks + ?Sized), x: f64, y: f64, z: f64) -> bool {
+    let (bx, by, bz) = (floor(x), floor(y), floor(z));
+    let at = |y| w.loaded(bx, y, bz).unwrap_or(AIR);
+    is_lava(at(by)) && y - f64::from(by) < lava_height(at(by), at(by + 1))
+}
+
+/// Вода в мире; незагруженный чанк — не вода
 pub fn wet_at(w: &(impl Blocks + ?Sized), x: f64, y: f64, z: f64) -> bool {
     in_water(|x, y, z| w.loaded(x, y, z).unwrap_or(AIR), x, y, z)
 }

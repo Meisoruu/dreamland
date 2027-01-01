@@ -9,9 +9,10 @@ const [, , root, out, ...names] = process.argv;
 const use = (f) => import(pathToFileURL(path.resolve(root, 'game/js', f)).href);
 const { Generator } = await use('worldgen.js'), { BLOCKS } = await use('blocks.js'), { mulberry32 } = await use('noise.js');
 const { BIG_SIZE, fillBig, buildChunk } = await use('mesh-core.js');
-const { CASES } = await import('./mesh-cases.mjs');
+const { CASES } = await import('./mesh-cases.mjs'), { GONE, CLEAR } = await import('./lib.mjs');
 
 const VOLUME = 16 * 16 * 124;
+const [ICE, SNOW] = CLEAR.map((n) => BLOCKS.findIndex((b) => b.name === n));
 function world(c) {
   const chunks = new Map();
   if (c.world) {
@@ -24,7 +25,7 @@ function world(c) {
   }
   // Смесь: ground — слоёв сплошной земли из первых блоков списка, выше — случайные блоки с заданной плотностью
   const { seed, ground, height, density, blocks } = c.mix, rnd = mulberry32(seed);
-  const list = blocks[0] === '*' ? BLOCKS.slice(1).map((b) => b.id ?? BLOCKS.indexOf(b)) : blocks.map((n) => BLOCKS.findIndex((b) => b.name === n));
+  const list = blocks[0] === '*' ? BLOCKS.slice(1).filter((b) => !GONE.includes(b.name)).map((b) => b.id ?? BLOCKS.indexOf(b)) : blocks.map((n) => BLOCKS.findIndex((b) => b.name === n));
   if (list.includes(-1)) throw new Error(`нет блока: ${blocks[list.indexOf(-1)]}`);
   for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
     const data = new Uint16Array(VOLUME);
@@ -43,7 +44,9 @@ function world(c) {
 const u32 = (...v) => Buffer.from(new Uint32Array(v).buffer);
 const raw = (a) => Buffer.from(a.buffer, a.byteOffset, a.byteLength);
 for (const name of names.length ? names : Object.keys(CASES)) {
-  const c = CASES[name], chunks = world(c), get = (x, z) => chunks.get(`${x},${z}`), mid = get(...c.at);
+  const c = CASES[name], chunks = world(c);
+  for (const { data } of chunks.values()) data.forEach((id, i) => { if (id === ICE) data[i] = SNOW; });
+  const get = (x, z) => chunks.get(`${x},${z}`), mid = get(...c.at);
   const big = new Uint16Array(BIG_SIZE), o = buildChunk(big, mid.maxY, fillBig(big, get, mid), ...c.at);
   const parts = [];
   for (const k of ['solid', 'cutout', 'water']) {

@@ -90,7 +90,8 @@ impl Drops {
                 e.at = Point::new(mix(from.x, to.x), mix(from.y, to.y), mix(from.z, to.z));
                 return a < 1.0;
             }
-            let up = if has_model(e.item.name()) {
+            // Инструмент и какашка лежат, остальное парит
+            let up = if has_model(e.item.name()) || e.item.name() == "poop" {
                 0.015
             } else {
                 lift.get(&e.item).unwrap_or(&0.0) + 0.08 + (t * 2.2 + e.phase).sin() * 0.05

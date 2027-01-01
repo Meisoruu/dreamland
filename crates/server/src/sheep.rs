@@ -43,6 +43,8 @@ pub struct Animal {
     pub lay: Option<f64>,
     pub love: Option<f64>,
     pub full: Option<f64>,
+    /// Корове пора: в мир не записывается, после входа срок новый
+    pub dung: Option<f64>,
     /// Лицо по команде и до какого времени, мс
     forced: Option<(Face, f64)>,
 }
@@ -59,6 +61,7 @@ impl Animal {
             lay: None,
             love: None,
             full: None,
+            dung: None,
             forced: None,
         }
     }

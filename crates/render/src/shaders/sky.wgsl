@@ -42,6 +42,7 @@ fn sky_noise(p: vec2<f32>) -> f32 {
 
 @fragment fn sky_fragment(ray: Ray) -> @location(0) vec4<f32> {
     let d = normalize(ray.dir);
+    if frame.lava > 0.0 { return vec4(seen(lava_glow(d)), 1.0); }
     var c = linear(sky_color(d));
     let dusk = 1.0 - smoothstep(0.03, 0.36, abs(frame.sun.y));
     let toward = max(dot(frame.sun, d), 1e-5);

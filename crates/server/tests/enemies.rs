@@ -5,10 +5,11 @@ mod common;
 use common::{alike, json, list, world};
 use dreamland_core::blocks::shapes::World;
 use dreamland_core::blocks::{AIR, STONE};
-use dreamland_core::math::{Mulberry32, Point};
+use dreamland_core::math::{Mulberry32, Point, floor};
 use dreamland_core::mobs::enemies::{Difficulty, Kind, State};
 use dreamland_core::mobs::sheep::Watcher;
 use dreamland_core::protocol::from_server::FromServer;
+use dreamland_core::world::biomes::BIOMES;
 use dreamland_server::enemies::{Enemies, Enemy, Event, Player, Scene};
 use dreamland_server::sheep::Flock;
 use dreamland_server::skeletons::Skeletons;
@@ -63,6 +64,7 @@ fn told(e: &Event, all: &Enemies) -> Option<Value> {
             json!(["hurt", kind.key(), player, damage, dir.0, dir.1, power])
         }
         Event::Sheep { id, at, dead } => json!(["sheep", id, at.x, at.y, at.z, dead.is_some()]),
+        Event::Dung { .. } => unreachable!("прежние медведи этого не умели"),
         Event::Dirty => return None,
     })
 }
@@ -231,8 +233,8 @@ fn runs(file: &str, which: usize) {
     replay(&format!("{file}-{which}"), &gold["runs"][which], &kinds);
 }
 
-/// Камнеспин есть в каждой записи, а бьёт он теперь иначе: сверка — с новой прежней игрой
-const NEW: &str = "enemies-crag.json.gz";
+/// Запись новой прежней игры: с приёмами Камнеспина и с медведем (добыча у него уже наша — своя шкура)
+const NEW: &str = "enemies-bear.json.gz";
 
 #[test]
 fn night_matches() {
@@ -276,7 +278,9 @@ fn arena(name: &str, kind: Kind) -> (WorldStore, Enemies, Flock, Point) {
 /// Просьба автора: убитый враг падает там, где его убили. Ни бег, ни удар его дальше не двигают
 #[test]
 fn the_dead_do_not_run() {
-    for (kind, jump) in [(Kind::Dusk, false), (Kind::Rustle, true), (Kind::Crag, false), (Kind::Skeleton, true)] {
+    for (kind, jump) in
+        [(Kind::Dusk, false), (Kind::Rustle, true), (Kind::Crag, false), (Kind::Skeleton, true), (Kind::Bear, false)]
+    {
         let (w, mut e, mut flock, at) = arena(&format!("dead-{}", kind.key()), kind);
         let (mut random, mut events) = (Mulberry32::new(5), Vec::new());
         let mut p = Player { id: 1, at: Point::new(0.5, 101.0, 9.5), yaw: 0.0, sneak: false, crouch: false, sight: 1.0 };
@@ -331,6 +335,97 @@ fn the_dead_do_not_run() {
         assert!(rest.windows(2).all(|p| p[0].distance(p[1]) < 0.05), "{}: всё ещё едет", kind.key());
         assert!((spots.len() as f64 * 0.05 - death).abs() < 0.16, "{}: лежал {}", kind.key(), spots.len());
     }
+}
+
+/// Днём по лесу бродят одни медведи: не больше двух рядом, не на глазах и не у костра. В мирном мире их нет
+#[test]
+fn bears_walk_the_woods_by_day() {
+    let seed = 1896654094;
+    let mut w = world("day-bears", &json!({"seed": seed, "land": 2, "trees": 2, "caves": 3, "time": 200}));
+    let (mut flock, mut random, mut events) = (Flock::new(seed), Mulberry32::new(7), Vec::new());
+    let woods = |w: &WorldStore, x: i32, z: i32| BIOMES[w.generator.column(x, z).biome as usize].woods;
+    let share = |w: &WorldStore, x: i32, z: i32| {
+        (-4..=4).flat_map(|a| (-4..=4).map(move |b| (a, b))).filter(|&(a, b)| woods(w, x + a * 12, z + b * 12)).count()
+    };
+    let (x, z) = (-20..20).flat_map(|a| (-20..20).map(move |b| (a * 32, b * 32))).max_by_key(|&(x, z)| share(&w, x, z)).unwrap();
+    for (a, b) in (-5..=5).flat_map(|a| (-5..=5).map(move |b| (a, b))) {
+        w.chunk((x >> 4) + a, (z >> 4) + b);
+    }
+    let y = f64::from(w.generator.column(x, z).h);
+    let p = Player {
+        id: 1,
+        at: Point::new(f64::from(x) + 0.5, y, f64::from(z) + 0.5),
+        yaw: 0.0,
+        sneak: false,
+        crouch: false,
+        sight: 1.0,
+    };
+    (w.creative, w.time) = (Some(true), 200.0);
+    let mut stood = Vec::new();
+    for (day, most, level) in [(0, 1, Difficulty::Normal), (3, 2, Difficulty::Normal), (3, 0, Difficulty::Peaceful)] {
+        w.day = day;
+        w.difficulty = level;
+        let mut e = Enemies::new(level);
+        let mut seen = 0;
+        for _ in 0..4000 {
+            let mut s = Scene {
+                world: &w,
+                flock: &mut flock,
+                fires: &[],
+                spawns: &[],
+                random: &mut random,
+                events: &mut events,
+                clock: 0.0,
+            };
+            let was = e.list.len();
+            e.step(&mut s, 0.1, &[p], true);
+            if e.list.len() > was {
+                let m = e.list.last().unwrap();
+                let d = m.at().distance(p.at);
+                assert!(d > 23.0 && woods(&w, floor(m.at().x), floor(m.at().z)), "{d}");
+                stood.push(m.at());
+            }
+            // Скелеты пещер и Камнеспины в глубине живут своей жизнью
+            let out: Vec<_> = e.list.iter().filter(|m| m.at().y > y - 12.0 && m.kind != Kind::Skeleton).collect();
+            assert!(out.iter().all(|m| m.kind == Kind::Bear || m.kind == Kind::Crag), "{:?}", out[0].kind);
+            seen = seen.max(out.iter().filter(|m| m.kind == Kind::Bear).count());
+        }
+        assert_eq!(seen, most, "день {day}, {level:?}");
+    }
+    assert!(stood.len() >= 3);
+}
+
+/// Спокойный медведь приседает, из него падает сзади, и он идёт дальше; пока сидит — с места не сходит
+#[test]
+fn a_bear_relieves_itself() {
+    let (mut w, mut e, mut flock, _) = arena("bear-dung", Kind::Bear);
+    w.creative = Some(true); // на игрока не отвлекается
+    let (mut random, mut events) = (Mulberry32::new(5), Vec::new());
+    let p = Player { id: 1, at: Point::new(0.5, 101.0, 12.5), yaw: 0.0, sneak: false, crouch: false, sight: 1.0 };
+    let (mut when, mut sat) = (Vec::new(), None);
+    for i in 0..7000 {
+        let now = f64::from(i) * 0.05;
+        let mut s =
+            Scene { world: &w, flock: &mut flock, fires: &[], spawns: &[], random: &mut random, events: &mut events, clock: now };
+        e.step(&mut s, 0.05, &[p], false);
+        let m = &e.list[0];
+        if m.state == State::Squat {
+            let from = *sat.get_or_insert(m.at());
+            assert!(m.at().distance(from) < 0.25, "сидит на месте");
+        } else {
+            sat = None;
+        }
+        for event in events.drain(..) {
+            let Event::Dung { at, speed } = event else { continue };
+            assert_eq!(m.state, State::Squat);
+            let (x, z) = (at.x - m.at().x, at.z - m.at().z);
+            let behind = x * m.yaw.sin() + z * m.yaw.cos();
+            assert!((behind + 1.0).abs() < 1e-6 && (speed.x * x + speed.z * z) > 0.0, "сзади и от него: {behind}");
+            when.push(now);
+        }
+    }
+    assert!((10.0..65.0).contains(&when[0]), "{when:?}");
+    assert!(when.len() >= 2 && when.windows(2).all(|t| (88.0..220.0).contains(&(t[1] - t[0]))), "{when:?}");
 }
 
 /// Из-под убитого убрали пол — тело падает, а не висит

@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::f64::consts::{FRAC_PI_2, PI};
 
 use dreamland_core::blocks::shapes::Blocks;
-use dreamland_core::blocks::{AIR, CACTUS, CAMPFIRE, Id, STONE, WATER, tables};
+use dreamland_core::blocks::{AIR, CACTUS, CAMPFIRE, ICE, Id, LAVA, STONE, WATER, tables};
 use dreamland_core::math::{Mulberry32, Point};
 use dreamland_core::mobs::motion::Corpse;
 use dreamland_core::physics::box_free;
@@ -481,6 +481,78 @@ fn a_shore_is_reached_but_a_wall_is_not() {
     let w = pool(|x, y| (x >= 4 && y <= 16) || (x >= 3 && y == 18));
     let mut p = swimmer(&w, 60);
     run(&mut p, &w, &Input { strafe: 1.0, ..SWIM }, 4.0, 60, |p, _| assert!(p.pos.y < 16.5));
+}
+
+/// По льду разгоняется медленнее и едет дальше, чем по камню; пока едет, ногами не перебирает
+#[test]
+fn ice_is_slippery() {
+    const WALK: Input = Input { forward: 1.0, ..STILL };
+    for fps in FPS {
+        let glide = |under: Id| {
+            let w = Field(move |_, y, _| if y <= 10 { under } else { AIR });
+            let mut p = east(&w, 0.5);
+            run(&mut p, &w, &WALK, 0.25, fps, |p, _| assert!(!p.sliding));
+            let early = p.vel.x;
+            run(&mut p, &w, &WALK, 4.0, fps, |_, _| {});
+            let (from, full) = (p.pos.x, p.vel.x);
+            run(&mut p, &w, &STILL, 4.0, fps, |p, _| assert!(p.sliding == (under == ICE) && p.on_ground));
+            (early, full, p.pos.x - from, p.vel.x)
+        };
+        let (ice, rock) = (glide(ICE), glide(STONE));
+        assert!((ice.1 - rock.1).abs() < 0.01, "полная скорость та же: {ice:?} {rock:?}");
+        assert!(ice.0 < rock.0 * 0.5, "{ice:?} {rock:?}");
+        assert!((1.8..3.0).contains(&ice.2) && rock.2 < 0.4 && ice.3 < 0.02, "{fps} FPS: {ice:?} {rock:?}");
+    }
+}
+
+/// Дно — 10, лава — 11…16, с x = 4 берег до высоты bank
+fn lava_pool(bank: i32) -> Field<impl Fn(i32, i32, i32) -> Id> {
+    floor(move |x, y, _| match y {
+        _ if x >= 4 && y <= bank => STONE,
+        ..=16 => LAVA,
+        _ => AIR,
+    })
+}
+
+/// Лава вязкая: держит, как вода, но в ней всё медленнее, и падение она гасит
+#[test]
+fn lava_can_be_swum() {
+    for fps in [30, 60, 144] {
+        // Тонет медленно, с зажатым прыжком всплывает, и голова остаётся снаружи
+        let w = lava_pool(16);
+        let mut p = put(0.5, 16.0, 0.5);
+        run(&mut p, &w, &STILL, 2.0, fps, |p, _| assert!(p.in_lava && !p.in_water && p.vel.y > -1.0));
+        assert!((13.9..14.8).contains(&p.pos.y), "{fps} FPS: за две секунды до {}", p.pos.y);
+        run(&mut p, &w, &SWIM, 4.0, fps, |p, _| assert!(p.vel.y < 1.3));
+        run(&mut p, &w, &SWIM, 2.0, fps, |p, _| assert!((15.9..16.4).contains(&p.pos.y), "{}", p.pos.y));
+        // Плывёт меньше чем вполовину так быстро, как в воде, а на берег вылезает; на стену — нет
+        let east = Input { strafe: 1.0, ..SWIM };
+        let (mut a, mut b) = (p.clone(), swimmer(&pool(|_, _| false), fps));
+        (a.pos.x, b.pos.x) = (-9.5, -9.5);
+        run(&mut a, &w, &east, 2.0, fps, |_, _| {});
+        run(&mut b, &pool(|_, _| false), &east, 2.0, fps, |_, _| {});
+        let (lava, water) = (a.pos.x + 9.5, b.pos.x + 9.5);
+        assert!(lava > 1.2 && lava < water * 0.5, "лава {lava}, вода {water}");
+        run(&mut p, &w, &east, 7.0, fps, |_, _| {});
+        assert!(p.pos.x > 4.5 && p.pos.y >= 17.0 && !p.in_lava, "{fps} FPS: {:?}", p.pos);
+        let wall = lava_pool(18);
+        let mut p = put(0.5, 16.0, 0.5);
+        run(&mut p, &wall, &east, 7.0, fps, |p, _| assert!(p.pos.y < 17.0));
+        // Упал с высоты — вязнет, о дно не бьётся
+        let mut p = put(0.5, 40.0, 0.5);
+        run(&mut p, &w, &STILL, 12.0, fps, |p, _| assert!(!p.in_lava || p.vel.y >= -3.7));
+        assert!(p.on_ground && p.fell < 1.0, "{}", p.fell);
+    }
+}
+
+/// Касание лавы — край тела, а не середина; лава ниже ног не жжёт
+#[test]
+fn lava_is_touched_by_any_edge() {
+    let w = floor(|x, y, _| if x >= 4 && y == 11 { LAVA } else { AIR });
+    assert!(!put(3.6, 11.0, 0.5).touching_lava(&w) && put(3.72, 11.0, 0.5).touching_lava(&w));
+    assert!(put(4.5, 11.8, 0.5).touching_lava(&w) && !put(4.5, 11.95, 0.5).touching_lava(&w));
+    let w = Field(|x, y, _| if y <= 10 { if x >= 4 { LAVA } else { STONE } } else { AIR });
+    assert!(!put(3.9, 11.0, 0.5).touching_lava(&w), "стоит на краю, лава вровень с полом ниже ног");
 }
 
 /// Физика не читает дальше соседних клеток: иначе она создавала бы чужие чанки

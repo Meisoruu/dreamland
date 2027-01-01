@@ -4,7 +4,7 @@ mod common;
 
 use common::{Cells, Numbers, json};
 use dreamland_core::blocks::shapes::{contains_point, for_each_box, in_water, intersects, model_hit, ray_box};
-use dreamland_core::blocks::{CACTUS, CAMPFIRE_LIT, DIAMOND_ORE, Id, WATER, tables};
+use dreamland_core::blocks::{AIR, CACTUS, CAMPFIRE_LIT, DIAMOND_ORE, ICE, Id, SNOW, WATER, is_free, is_lava, tables};
 use dreamland_core::math::{Mulberry32, Point};
 use dreamland_core::physics::player::{Input, Player};
 
@@ -12,7 +12,7 @@ use dreamland_core::physics::player::{Input, Player};
 fn shapes_match() {
     let mut want = Numbers::load("shapes.bin.gz");
     let mut r = Mulberry32::new(77);
-    for id in 0..DIAMOND_ORE {
+    for id in (0..DIAMOND_ORE).filter(|&id| !is_free(id)) {
         let name = &tables().blocks[id as usize].name;
         want.same(f64::from(u8::from(intersects(id, 0, 0, 0, None))), name);
         let mut boxes = Vec::new();
@@ -60,10 +60,16 @@ fn player_matches() {
         let mut w = Cells { edge: Some(size), ..Cells::default() };
         for b in arena["boxes"].as_array().unwrap() {
             let b: Vec<i32> = b.as_array().unwrap().iter().map(|v| v.as_i64().unwrap() as i32).collect();
+            // В прежней игре лёд не скользил, а лава не держала: для сверки вместо них снег и воздух
+            let id = match b[6] as Id {
+                ICE => SNOW,
+                id if is_lava(id) => AIR,
+                id => id,
+            };
             for x in b[0]..=b[3] {
                 for y in b[1].max(y0 as i32 - 45)..=b[4] {
                     for z in b[2]..=b[5] {
-                        w.map.insert((x, y, z), b[6] as Id);
+                        w.map.insert((x, y, z), id);
                     }
                 }
             }

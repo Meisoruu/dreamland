@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
-import { mulberry32, sameTrig, saveJson, seedRandom, use, useServer } from './lib.mjs';
+import { GONE, mulberry32, sameTrig, saveJson, seedRandom, use, useServer } from './lib.mjs';
 sameTrig();
 
 // --- Время ---
@@ -43,7 +43,8 @@ const { WorldStore } = await useServer('world-store.mjs');
 const { SheepManager } = await useServer('sheep.mjs');
 const byName = new Map(B.BLOCKS.flatMap((b, i) => (b ? [[b.name, i]] : [])));
 const id = (name) => { const v = byName.get(name); if (v === undefined) throw new Error('нет блока ' + name); return v; };
-const NAMES = Object.keys(ITEMS), PLACE = [...B.PLACEABLE].map((i) => B.BLOCKS[i].name);
+const ours = (name) => !GONE.includes(name);
+const NAMES = Object.keys(ITEMS).filter(ours), PLACE = [...B.PLACEABLE].map((i) => B.BLOCKS[i].name).filter(ours);
 const r2 = (v) => Math.round(v * 1000) / 1000;
 
 // --- Подключения ---
@@ -482,7 +483,7 @@ function spawnOf(seed) {
 const { OBST_Y0 } = await use("cloud-field.js"), CLOUDS = OBST_Y0 + new WorldStore(path.join(os.tmpdir(), "kubomir-golden-sky"), { log: () => {}, land: 2 }).gen.offset + 1;
 const STEPS = +(process.argv[3] ?? 0);
 const only = process.argv[4];
-// Новой прежней игрой, где у Камнеспина три приёма: <папка> 0 night -crag → talk-night-crag.json.gz
+// Новой прежней игрой, где у Камнеспина три приёма и есть медведь: <папка> 0 night -bear → talk-night-bear.json.gz
 const mark = process.argv[5] ?? '';
 const RUNS = [
   () => { const seed = 12345, at = spawnOf(seed); return {

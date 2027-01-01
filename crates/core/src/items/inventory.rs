@@ -430,7 +430,10 @@ impl Inventory {
             return false;
         }
         if let Some(button) = click {
-            let Some(i) = own.map_or(Some(slot - MAIN_END), |_| None) else { return self.click(own.unwrap_or(slot), button) };
+            if let Some(i) = own {
+                return self.click(i, button);
+            }
+            let i = slot - MAIN_END;
             if stove && self.cursor.is_some_and(|c| !accepts(i, c.item)) {
                 return false;
             }

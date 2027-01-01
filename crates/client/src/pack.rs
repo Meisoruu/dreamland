@@ -37,7 +37,7 @@ const DELAY: f64 = 0.5;
 const KINDS: [&str; 8] = ["Все", "Строительство", "Инструменты", "Фермерство", "Еда", "Декорации", "Ресурсы", "Снаряжение"];
 
 /// Что сделать с предметом — в подсказке у указателя
-const NOTES: [(&str, &str); 17] = [
+const NOTES: [(&str, &str); 20] = [
     ("wheat", "Корм для овец и коров"),
     ("seeds", "Посев пшеницы и корм для куриц"),
     ("tomato_seed", "Посадите на грядку"),
@@ -46,10 +46,13 @@ const NOTES: [(&str, &str); 17] = [
     ("bucket", "Вода или дойка коровы"),
     ("water_bucket", "Полив грядки или разлив воды"),
     ("fertilizer", "Ускоряет рост"),
+    ("poop", "Удобрение. А ещё её можно бросить"),
     ("potato", "Посадите или запеките"),
     ("carrot", "Можно посадить"),
     ("tomato", "Даёт семена на верстаке"),
     ("apple", "Для яблочного пирога"),
+    ("bear_hide", "Для ковра на верстаке"),
+    ("bear_rug", "Кладётся на пол или вешается на стену"),
     ("oak_sapling", "Посадите на землю, вырастет дерево"),
     ("birch_sapling", "Посадите на землю, вырастет дерево"),
     ("spruce_sapling", "Посадите на землю, на снежной вырастет ель в снегу"),
@@ -98,7 +101,7 @@ fn kind(item: Item) -> usize {
         2
     } else if info.good.is_some_and(|g| g.food > 0) || name == "egg" {
         4
-    } else if any(&["bucket", "wheat", "seed", "fertilizer", "trough", "composter", "hay", "scarecrow"]) {
+    } else if any(&["bucket", "wheat", "seed", "fertilizer", "poop", "trough", "composter", "hay", "scarecrow"]) {
         3
     } else if name.ends_with("pot")
         || any(&["poppy", "flower", "fern", "bush", "daisy", "tall_grass", "torch", "_sapling"])

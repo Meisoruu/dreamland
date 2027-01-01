@@ -19,8 +19,16 @@ pub fn read(file: &str) -> Vec<u8> {
     out
 }
 
+/// Кристаллы из игры убраны, а в записях прежней игры попадаются среди случайных вещей. Вместо них — то, чего в ней
+/// не было, чтобы стопки не смешались
+pub const SWAPPED: [(&str, &str); 2] = [("crystal", "oak_sapling"), ("amethyst", "birch_sapling")];
+
 pub fn json(file: &str) -> Value {
-    serde_json::from_slice(&read(file)).unwrap()
+    let mut text = String::from_utf8(read(file)).unwrap();
+    for (was, now) in SWAPPED {
+        text = text.replace(was, now);
+    }
+    serde_json::from_str(&text).unwrap()
 }
 
 /// Числа f64 подряд

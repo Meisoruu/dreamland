@@ -12,6 +12,7 @@ pub mod line;
 pub mod lock;
 pub mod net;
 pub mod obstacles;
+pub mod poop;
 pub mod region;
 pub mod safe_file;
 pub mod sheep;

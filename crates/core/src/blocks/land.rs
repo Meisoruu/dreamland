@@ -17,6 +17,8 @@ pub struct Ground {
     pub sand: bool,
     pub log: bool,
     pub leaf: bool,
+    /// Сквозь него видно
+    pub clear: bool,
     /// Сколько ломать рукой и чем быстрее
     pub hard: f64,
     pub tool: Option<ToolKind>,
@@ -34,6 +36,7 @@ const fn ground(name: &'static str, title: &'static str, tiles: [&'static str; 3
         sand: false,
         log: false,
         leaf: false,
+        clear: false,
         hard: 0.8,
         tool: Some(ToolKind::Shovel),
         drop: None,
@@ -55,7 +58,7 @@ pub static GROUNDS: &[Ground] = &[
     },
     turf("snowy_grass", "Земля под снегом", ["snow", "snow_side", "dirt"], Some("frost_tuft")),
     Ground { hard: 0.3, ..ground("snow", "Снег", ["snow"; 3]) },
-    Ground { hard: 0.5, tool: Some(ToolKind::Pickaxe), ..ground("ice", "Лёд", ["ice"; 3]) },
+    Ground { clear: true, hard: 0.5, tool: Some(ToolKind::Pickaxe), ..ground("ice", "Лёд", ["ice"; 3]) },
     turf("podzol", "Лесная подстилка", ["podzol_top", "podzol_side", "dirt"], None),
     turf("dry_grass", "Сухая трава", ["dry_top", "dry_side", "dirt"], Some("dry_tuft")),
     turf("bog_grass", "Болотный дёрн", ["bog_top", "bog_side", "dirt"], Some("sedge")),
@@ -94,7 +97,7 @@ fn picture(b: &Builder, bounds: [i32; 6], tile: &str) -> ModelBox {
 
 pub(super) fn install(b: &mut Builder) {
     for g in GROUNDS {
-        b.def(g.name, g.title, if g.leaf { Kind::Cutout } else { Kind::Solid }, g.tiles);
+        b.def(g.name, g.title, if g.leaf || g.clear { Kind::Cutout } else { Kind::Solid }, g.tiles);
     }
     for (name, title, art, bounds, on) in PLANTS {
         let id = b.def(name, title, Kind::Cutout, [art; 3]);

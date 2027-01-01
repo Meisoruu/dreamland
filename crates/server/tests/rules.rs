@@ -800,7 +800,7 @@ fn a_cloak_and_crouching_hide() {
     }
 }
 
-/// Камнеспин и игроки: шаг, приём, кому досталось
+/// Враг и игроки: шаг, приём, кому досталось
 struct Duel {
     t: Stage,
     id: i32,
@@ -811,10 +811,15 @@ struct Duel {
 impl Duel {
     /// До замаха
     fn new(name: &str, who: &[Player]) -> Self {
+        Self::with(Kind::Crag, name, who)
+    }
+    fn with(kind: Kind, name: &str, who: &[Player]) -> Self {
         let mut t = Stage::new(name);
-        let id = t.add(Kind::Crag, 0.0, 0.0);
+        let id = t.add(kind, 0.0, 0.0);
         let mut d = Self { t, id, who: who.to_vec(), hurt: Vec::new() };
-        d.until(State::PrepareAttack);
+        if !who.is_empty() {
+            d.until(State::PrepareAttack);
+        }
         d
     }
     fn step(&mut self, dt: f64) {
@@ -855,6 +860,37 @@ fn crag_alternates_its_blows() {
     d.who[0].at.y += 0.9;
     d.until(State::Recovery);
     assert_eq!(d.hurt.len(), 1);
+}
+
+/// Медведь сперва ревёт на месте, потом бьёт то лапой, то пастью; от каждого удара можно отойти. Шкура с него одна
+#[test]
+fn bear_roars_then_takes_turns() {
+    let mut d = Duel::with(Kind::Bear, "bear-turns", &[]);
+    let roar = d.me().species.alert.unwrap();
+    d.who = vec![p(1.6, 0.0)];
+    let from = d.me().at();
+    d.until(State::Alert);
+    let mut seconds = 0.0;
+    while d.me().state == State::Alert {
+        d.step(0.05);
+        seconds += 0.05;
+    }
+    assert!((seconds - roar).abs() < 0.11, "ревел {seconds}");
+    assert!(d.me().at().distance(from) < 0.3, "пока ревёт, не идёт");
+    let mut hurt = 0.0;
+    for blow in [Blow::Swipe, Blow::Bite, Blow::Swipe] {
+        d.until(State::PrepareAttack);
+        assert_eq!(d.me().blow, Some(blow));
+        d.until(State::Recovery);
+        hurt += blow.rules().damage;
+        assert_eq!(d.hurt.iter().map(|h| h.1).sum::<f64>(), hurt, "{blow:?}");
+    }
+    d.until(State::PrepareAttack);
+    d.who[0].at.x += 2.5;
+    d.until(State::Recovery);
+    assert_eq!(d.hurt.len(), 3, "отошёл от укуса");
+    let hides = Kind::Bear.species(false).loot.iter().find(|l| l.0 == "bear_hide");
+    assert_eq!(hides, Some(&("bear_hide", 1.0, 1)));
 }
 
 /// Взмах не достаёт за спиной и сквозь стену

@@ -124,6 +124,13 @@ pub mod rules {
     /// Доля Шорохов в лесу и на равнине
     pub const FOREST: f64 = 0.68;
     pub const PLAIN: f64 = 0.16;
+    /// Доля медведей среди ночных врагов леса
+    pub const BEARS: f64 = 0.16;
+    /// Днём в лесу медведей рядом с игроком не больше, в первый день — один; новый ищет место раз в столько секунд
+    pub const DAY_BEARS: usize = 2;
+    pub const DAY_EVERY: f64 = 20.0;
+    /// Медведь присел: когда из него падает и когда встаёт, с
+    pub const SQUAT: (f64, f64) = (1.5, 2.6);
     pub const RARE: f64 = 0.12;
     /// Крадущегося замечают во столько раз ближе
     pub const SNEAK: f64 = 0.48;
@@ -174,13 +181,14 @@ pub enum Kind {
     Rustle,
     Crag,
     Skeleton,
+    Bear,
 }
 
 impl Kind {
-    pub const ALL: [Self; 4] = [Self::Dusk, Self::Rustle, Self::Crag, Self::Skeleton];
+    pub const ALL: [Self; 5] = [Self::Dusk, Self::Rustle, Self::Crag, Self::Skeleton, Self::Bear];
 
     pub fn key(self) -> &'static str {
-        ["dusk", "rustle", "crag", "skeleton"][self as usize]
+        ["dusk", "rustle", "crag", "skeleton", "bear"][self as usize]
     }
 
     pub fn find(key: &str) -> Option<Self> {
@@ -194,6 +202,7 @@ impl Kind {
             Self::Crag => &CRAG,
             Self::Skeleton if armed => &SWORDSMAN,
             Self::Skeleton => &SKELETON,
+            Self::Bear => &BEAR,
         }
     }
 }
@@ -231,6 +240,12 @@ pub struct Species {
     pub orbit: Option<f64>,
     pub kick: f64,
     pub stride: f64,
+    /// Идёт шагом, пока медленнее, и длина такого шага; у остальных походка одна
+    pub walking: Option<(f64, f64)>,
+    /// Увидев цель, столько секунд только ревёт; у остальных — мгновение
+    pub alert: Option<f64>,
+    /// Удар ошеломляет на столько секунд
+    pub hurt: f64,
     /// Груда костей встаёт столько секунд
     pub rise: f64,
     /// Погибшее лежит столько секунд
@@ -260,6 +275,9 @@ const DUSK: Species = Species {
     orbit: Some(2.1),
     kick: 5.0,
     stride: 1.48,
+    walking: None,
+    alert: None,
+    hurt: rules::HURT,
     rise: 0.0,
     death: 1.1,
     loot: &[("dark_fiber", 1.0, 2), ("dusk_shard", 0.12, 1)],
@@ -332,6 +350,9 @@ const SKELETON: Species = Species {
     orbit: None,
     kick: 4.0,
     stride: 1.5,
+    walking: None,
+    alert: None,
+    hurt: rules::HURT,
     rise: 2.6,
     death: 1.7,
     loot: &[("coal", 0.6, 2), ("torch", 0.3, 2)],
@@ -349,7 +370,34 @@ const SWORDSMAN: Species = Species {
     ..SKELETON
 };
 
-/// Приём Камнеспина. Сервер и показ отсчитывают его части от одних и тех же отметок
+const BEAR: Species = Species {
+    name: "Медведь",
+    h: 1.68,
+    r: 0.68,
+    hp: 32.0,
+    damage: Blow::Swipe.rules().damage,
+    sight: 16.0,
+    walk: 0.82,
+    run: 4.15,
+    range: Blow::Swipe.rules().range,
+    wind: Blow::Swipe.rules().wind,
+    contact: Blow::Swipe.rules().contact,
+    attack: Blow::Swipe.rules().attack,
+    recover: Blow::Swipe.rules().recover,
+    turn: 6.0,
+    accel: 13.0,
+    orbit: None,
+    kick: 2.0,
+    stride: 1.9,
+    walking: Some((2.0, 0.78)),
+    alert: Some(52.0 / 24.0),
+    hurt: 0.35,
+    death: 1.85,
+    loot: &[("bear_hide", 1.0, 1), ("fang", 0.65, 1)],
+    ..DUSK
+};
+
+/// Приём Камнеспина или медведя. Сервер и показ отсчитывают его части от одних и тех же отметок
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Blow {
     /// Взмах рукой поперёк
@@ -358,6 +406,10 @@ pub enum Blow {
     Slam,
     /// Таран
     Rush,
+    /// Медведь: лапой
+    Swipe,
+    /// Медведь: пастью
+    Bite,
 }
 
 /// Времена и сила приёма
@@ -375,7 +427,7 @@ pub struct BlowRules {
 }
 
 impl Blow {
-    pub const ALL: [Self; 3] = [Self::Sweep, Self::Slam, Self::Rush];
+    pub const ALL: [Self; 5] = [Self::Sweep, Self::Slam, Self::Rush, Self::Swipe, Self::Bite];
     /// Таран: скорость, с какого и до какого расстояния, раз во сколько секунд
     pub const RUSH_SPEED: f64 = 8.0;
     pub const RUSH_FROM: f64 = 3.6;
@@ -384,7 +436,12 @@ impl Blow {
 
     /// Имя в сети
     pub fn key(self) -> &'static str {
-        ["sweep", "slam", "rush"][self as usize]
+        ["sweep", "slam", "rush", "swipe", "bite"][self as usize]
+    }
+
+    /// Чей приём
+    pub fn kind(self) -> Kind {
+        if matches!(self, Self::Swipe | Self::Bite) { Kind::Bear } else { Kind::Crag }
     }
 
     pub fn find(key: &str) -> Option<Self> {
@@ -423,6 +480,26 @@ impl Blow {
                 push: 1.6,
                 arc: 0.55,
             },
+            Self::Swipe => &BlowRules {
+                wind: 0.5,
+                contact: 0.15,
+                attack: 0.35,
+                recover: 0.45,
+                range: 2.2,
+                damage: 5.0,
+                push: 1.0,
+                arc: rules::ARC,
+            },
+            Self::Bite => &BlowRules {
+                wind: 0.35,
+                contact: 0.15,
+                attack: 0.3,
+                recover: 0.4,
+                range: 2.0,
+                damage: 6.0,
+                push: 1.0,
+                arc: rules::ARC,
+            },
         }
     }
 }
@@ -447,10 +524,12 @@ pub enum State {
     Bones,
     /// Собирается в скелет и встаёт
     Rise,
+    /// Медведь присел по своим делам
+    Squat,
 }
 
 impl State {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Idle,
         Self::Wander,
         Self::Investigate,
@@ -465,6 +544,7 @@ impl State {
         Self::Death,
         Self::Bones,
         Self::Rise,
+        Self::Squat,
     ];
 
     /// Имя в сети
@@ -484,6 +564,7 @@ impl State {
             "Death",
             "Bones",
             "Rise",
+            "Squat",
         ][self as usize]
     }
 

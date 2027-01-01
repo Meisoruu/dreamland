@@ -12,7 +12,8 @@ pub const WORLD_LIMIT: i32 = 30000;
 /// 31 — алмазная руда и магматическая порода у лавы
 /// 32 — лежачие брёвна
 /// 34 — саженцы
-pub const PROTOCOL: u32 = 34;
+/// 35 — медведь и ковёр из его шкуры
+pub const PROTOCOL: u32 = 35;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Секунд в игровых сутках
 pub const DAY_LENGTH: f64 = 600.0;
@@ -54,6 +55,8 @@ pub mod speed {
     pub const SPRINT: f64 = 5.6;
     pub const SNEAK: f64 = 1.3;
     pub const SWIM: f64 = 2.6;
+    /// Лава вязкая
+    pub const LAVA: f64 = 1.15;
     pub const FLY: f64 = 11.0;
     pub const FLY_SPRINT: f64 = 22.0;
     pub const FLY_UP: f64 = 8.0;

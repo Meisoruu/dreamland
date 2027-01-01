@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::io::Read;
 use std::path::PathBuf;
 
-use dreamland_core::blocks::{DIAMOND_ORE, Id, tables};
+use dreamland_core::blocks::{DIAMOND_ORE, GRAVEL, ICE, Id, SNOW, STONE, WATER, is_free, tables, tile};
 use dreamland_core::config::{CHUNK, CHUNK_VOLUME, HEIGHT};
 use dreamland_core::math::Mulberry32;
 use dreamland_core::mesh::light::Around;
@@ -231,6 +231,12 @@ fn golden(file: &str) -> PathBuf {
 }
 
 /// Девять чанков случая: настоящие — из генератора, искусственные — случайная смесь по тем же числам, что в mesh.mjs
+/// Лёд в прежней игре был непрозрачным: в сверке с ней вместо него снег
+fn no_ice(mut c: Chunk) -> Chunk {
+    c.data.iter_mut().filter(|b| **b == ICE).for_each(|b| *b = SNOW);
+    c
+}
+
 fn chunks(case: &Value) -> ([Chunk; 9], [i32; 2]) {
     let at = [0, 1].map(|i| case["at"][i].as_i64().unwrap() as i32);
     if let Some(w) = case["world"].as_array() {
@@ -241,13 +247,13 @@ fn chunks(case: &Value) -> ([Chunk; 9], [i32; 2]) {
             land: w[4].as_u64().unwrap() as u8,
         };
         let g = Generator::new(w[0].as_i64().unwrap() as i32, features);
-        return (std::array::from_fn(|n| g.generate_chunk(at[0] + n as i32 % 3 - 1, at[1] + n as i32 / 3 - 1)), at);
+        return (std::array::from_fn(|n| no_ice(g.generate_chunk(at[0] + n as i32 % 3 - 1, at[1] + n as i32 / 3 - 1))), at);
     }
     let mix = &case["mix"];
     let t = tables();
     let number = |key: &str| mix[key].as_f64().unwrap();
     let list: Vec<Id> = match mix["blocks"].as_array().unwrap() {
-        names if names[0] == "*" => (1..DIAMOND_ORE).collect(),
+        names if names[0] == "*" => (1..DIAMOND_ORE).filter(|&id| !is_free(id)).collect(),
         names => names.iter().map(|n| t.id(n.as_str().unwrap()).unwrap()).collect(),
     };
     let mut rnd = Mulberry32::new(number("seed") as u32);
@@ -266,7 +272,7 @@ fn chunks(case: &Value) -> ([Chunk; 9], [i32; 2]) {
                 }
             }
         }
-        Chunk { data, max_y, dim: Vec::new() }
+        no_ice(Chunk { data, max_y, dim: Vec::new() })
     });
     (chunks, at)
 }
@@ -383,6 +389,38 @@ cases! {
     every_sparse every_dense edges water_mix lava_mix leaves litter
 }
 
+/// Сквозь лёд видно: он в полупрозрачном слое, вода под ним своей поверхности не рисует, дно видно, свет проходит
+#[test]
+fn ice_is_clear() {
+    let lake = |roof: Id| -> ([Chunk; 9], Record, Built) {
+        let chunks = std::array::from_fn(|_| {
+            let mut data: Box<Blocks> = Box::new([0; CHUNK_VOLUME]);
+            for z in 0..16 {
+                for x in 0..16 {
+                    let column = [STONE, GRAVEL, WATER, WATER, WATER, roof];
+                    column.iter().enumerate().for_each(|(y, &id)| data[block_index(x, y as i32, z)] = id);
+                }
+            }
+            Chunk { data, max_y: 5, dim: Vec::new() }
+        });
+        let mut got = Record::default();
+        let built = Mesher::default().build(&std::array::from_fn(|n| Some(&chunks[n])), 0, 0, &mut got);
+        (chunks, got, built)
+    };
+    let (_, got, built) = lake(ICE);
+    let liquid: Vec<&Quad> = got.faces[2].iter().map(|f| if let Face::Free(q) = f { q } else { panic!("куб") }).collect();
+    assert!(liquid.iter().all(|q| q.tile == tile::ICE), "у воды подо льдом нет своей поверхности");
+    let side = |s: u8| liquid.iter().filter(|q| q.side == s).count();
+    assert_eq!((side(3), side(2), liquid.len()), (256, 256, 512), "верх и низ, между льдинами граней нет");
+    let top = liquid.iter().find(|q| q.side == 3).unwrap();
+    assert!(top.aux.iter().all(|a| a[0] == 0.375), "три блока воды из восьми: {:?}", top.aux);
+    assert_eq!(got.faces[0].len(), 256, "дно видно");
+    let sky = |built: &Built, y: i32| built.sky[block_index(8, y, 8)];
+    assert_eq!([5, 4, 3, 2].map(|y| sky(&built, y)), [13, 12, 11, 10]);
+    let (_, got, built) = lake(SNOW);
+    assert!(got.faces[2].is_empty() && sky(&built, 4) == 0, "снег закрывает");
+}
+
 /// Видимые грани кубов: плитка и к чему она переходит
 #[derive(Default)]
 struct Meet(HashMap<([i32; 3], u8), (u16, Option<Near>)>);
@@ -449,7 +487,7 @@ fn light_print() {
     const R: i32 = 7;
     const SIDE: i32 = R * 2 + 3;
     let g = Generator::new(20, OLD_GAME);
-    let world: Vec<Chunk> = (0..SIDE * SIDE).map(|n| g.generate_chunk(n % SIDE - R - 1, n / SIDE - R - 1)).collect();
+    let world: Vec<Chunk> = (0..SIDE * SIDE).map(|n| no_ice(g.generate_chunk(n % SIDE - R - 1, n / SIDE - R - 1))).collect();
     let (mut sky, mut fire, mut burning, mut quads) = (Sha256::new(), Sha256::new(), 0, [0; 3]);
     let mut mesher = Mesher::default();
     for cx in -R..=R {

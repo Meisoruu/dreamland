@@ -199,6 +199,7 @@ pub trait Sink {
     fn cutout(&mut self, q: &CubeFace);
     /// Всё с вырезом, что не укладывается в целый куб
     fn detail(&mut self, q: &Quad);
+    /// Полупрозрачное: вода и лёд
     fn water(&mut self, q: &Quad);
 }
 

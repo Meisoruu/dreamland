@@ -66,6 +66,11 @@ export function seedRandom(seed) {
 }
 
 // Числа f64 подряд, сжато
+/** Кристаллы из новой игры убраны: эталоны снимаются без них */
+export const GONE = ['crystal', 'amethyst'];
+/** Лёд в новой игре прозрачный: где сверяются свет и грани, вместо него снег */
+export const CLEAR = ['ice', 'snow'];
+
 export class Numbers {
   constructor() { this.list = []; }
   push(...v) { for (const x of v) this.list.push(x === true ? 1 : x === false || x === null || x === undefined ? 0 : x); }

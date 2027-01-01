@@ -1,24 +1,21 @@
-//! Картинки dreamland рисует код: чужих изображений нет. Плитки совпадают с прежней игрой до точки
+//! Картинки dreamland. Блоки, вещи и растения нарисованы в Blockbench, верх дёрна, песок и кромки между ними рисует код.
+//! Чужих изображений нет
 
-mod base;
-mod caves;
 mod drawings;
-mod farm;
-mod flowers;
 pub mod front;
 pub mod gear;
 pub mod gif;
 pub mod icons;
 mod kit;
-mod land;
 pub mod mobs;
 pub mod models;
+mod painted;
 pub mod paper;
+pub mod poop;
 pub mod preview;
-mod props;
+mod rug;
 mod saplings;
 pub mod shelf;
-mod sprites;
 mod terrain;
 pub mod vector;
 
@@ -30,24 +27,20 @@ use kit::{Paint, Rand};
 pub const TILE_PX: usize = 32;
 pub const TILE_BYTES: usize = TILE_PX * TILE_PX * 4;
 
-/// Кисть плитки и её родная сетка: старые рисунки — 16×16, природные блоки — 32×32
-fn brush(t: usize, rand: &Rand) -> (usize, Paint) {
+/// Кисть плитки
+fn brush(t: usize, rand: &Rand) -> Paint {
     let name = TILE_NAMES[t];
     if let Some(e) = edges().tiles.iter().find(|e| e.tile as usize == t) {
-        return (32, terrain::edge(e, rand));
+        return terrain::edge(e, rand);
     }
-    if let Some(paint) = saplings::brush(name) {
-        return (32, paint);
+    if name.starts_with("free_") {
+        return Box::new(|_, _| [0.0; 4]);
     }
-    // Поздние рисунки заменяют ранние с тем же именем
-    for kit in [land::brush, props::brush, flowers::brush, caves::brush, farm::brush, base::brush] {
-        if let Some(paint) = kit(name, rand) {
-            let fine = matches!(name, "birch_leaves" | "acacia_leaves" | "wild_tuft" | "wild_rush" | "wild_fern" | "wild_bush");
-            return (if fine { 32 } else { 16 }, paint);
-        }
-    }
-    let paint = terrain::brush(name, rand).unwrap_or_else(|| panic!("нет художника у плитки {name}"));
-    (32, paint)
+    saplings::brush(name)
+        .or_else(|| rug::brush(name))
+        .or_else(|| painted::brush(name))
+        .or_else(|| terrain::brush(name, rand))
+        .unwrap_or_else(|| panic!("нет художника у плитки {name}"))
 }
 
 /// Число в байт так, как это делает Uint8ClampedArray: половина — к чётному
@@ -57,20 +50,10 @@ fn byte(v: f64) -> u8 {
 
 /// Точки плитки номер t: RGBA построчно
 pub fn tile_pixels(t: usize) -> [u8; TILE_BYTES] {
-    let (size, mut paint) = brush(t, &Rand::new(1000 + t as u32 * 7919));
-    let scale = TILE_PX / size;
+    let mut paint = brush(t, &Rand::new(1000 + t as u32 * 7919));
     let mut out = [0; TILE_BYTES];
-    // Один вызов на исходную точку: случайные числа идут в прежнем порядке
-    for y in 0..size {
-        for x in 0..size {
-            let pixel = paint(x as i32, y as i32).map(byte);
-            for j in 0..scale {
-                for i in 0..scale {
-                    let at = ((y * scale + j) * TILE_PX + x * scale + i) * 4;
-                    out[at..at + 4].copy_from_slice(&pixel);
-                }
-            }
-        }
+    for (i, pixel) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        *pixel = paint((i % TILE_PX) as i32, (i / TILE_PX) as i32).map(byte);
     }
     out
 }

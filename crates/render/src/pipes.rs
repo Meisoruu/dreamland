@@ -22,7 +22,7 @@ fn chunk_shader() -> String {
     };
     let head = format!(
         "const PAGE = {PAGE}u;\nconst TILE_PX = {}.0;\nconst TILE_FLAME = {}u;\nconst TILE_EMBER = {}u;\nconst TILE_LAVA = {}u;\nconst TILE_LAVA_THIN = {}u;\n\
-         const TILE_COAL_ORE = {}u;\nconst TILE_COPPER_ORE = {}u;\nconst TILE_ABYSS_ORE = {}u;\nconst TILE_DIAMOND_ORE = {}u;\n",
+         const TILE_COAL_ORE = {}u;\nconst TILE_COPPER_ORE = {}u;\nconst TILE_ABYSS_ORE = {}u;\nconst TILE_DIAMOND_ORE = {}u;\nconst TILE_ICE = {}u;\n",
         dreamland_art::TILE_PX,
         tile::FLAME,
         tile::EMBER,
@@ -31,7 +31,8 @@ fn chunk_shader() -> String {
         tile::COAL_ORE,
         tile::COPPER_ORE,
         tile::ABYSS_ORE,
-        tile::DIAMOND_ORE
+        tile::DIAMOND_ORE,
+        tile::ICE
     );
     head + &include_str!("shaders/chunk.wgsl")
         .replace("{X}", &bits(&|s, k| FACES[s].corners[k].at[0]))
@@ -154,6 +155,7 @@ pub struct Pipelines {
     pub detail: wgpu::RenderPipeline,
     pub water_back: wgpu::RenderPipeline,
     pub water: wgpu::RenderPipeline,
+    pub ice: wgpu::RenderPipeline,
     /// Те же грани — на карту теней
     pub sun_solid: wgpu::RenderPipeline,
     pub sun_cutout: wgpu::RenderPipeline,
@@ -392,6 +394,8 @@ impl Pipelines {
             block("листва и модели", "detail_vertex", "cutout_fragment", wgpu::Face::Back, false),
             block("вода изнутри", "water_vertex", "water_fragment", wgpu::Face::Front, true),
             block("вода", "water_vertex", "water_fragment", wgpu::Face::Back, true),
+            // Лёд пишет глубину: иначе щели дна затеняли бы и его
+            Plan { depth: Some((Greater, true)), ..block("лёд", "ice_vertex", "ice_fragment", wgpu::Face::Back, true) },
             shadow("тень сплошного", "solid_vertex", None),
             shadow("тень листвы", "cutout_vertex", Some("alpha_fragment")),
             shadow("тень моделей", "detail_vertex", Some("alpha_fragment")),
@@ -455,6 +459,7 @@ impl Pipelines {
             detail: next(),
             water_back: next(),
             water: next(),
+            ice: next(),
             sun_solid: next(),
             sun_cutout: next(),
             sun_detail: next(),

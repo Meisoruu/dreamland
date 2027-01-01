@@ -51,6 +51,8 @@ pub struct View {
     /// Ветер, блоков в секунду
     pub wind: [f64; 2],
     pub under: bool,
+    /// Камера в лаве: видно на шаг вперёд
+    pub lava: bool,
     /// Где туман начинается и где закрывает всё
     pub fog: [f64; 2],
     /// Дымка вдали: 1 — обычная, в пещере её нет
@@ -59,6 +61,8 @@ pub struct View {
     pub sea: f64,
     /// Перистые полосы высоко в небе
     pub wisps: bool,
+    /// Картинка плывёт: 0 — нет, 1 — вовсю
+    pub swim: f64,
 }
 
 impl View {
@@ -159,7 +163,8 @@ pub(crate) struct FrameData {
     finish: f32,
     bloom: f32,
     pub flutter: f32,
-    spare: [f32; 2],
+    lava: f32,
+    swim: f32,
 }
 
 fn narrow(c: [f64; 3]) -> [f32; 3] {
@@ -199,13 +204,21 @@ impl FrameData {
             up: up.into(),
             sway_time: v.sway_time as f32,
             ahead: ahead.into(),
-            under: part(v.under),
+            under: part(v.under || v.lava),
             eye: [v.eye.x - chunk[0] * CHUNK as f64, v.eye.y, v.eye.z - chunk[1] * CHUNK as f64].map(|c| c as f32),
-            fog_near: if v.under { 1.0 } else { v.fog[0] as f32 },
+            fog_near: match (v.lava, v.under) {
+                (true, _) => -1.1,
+                (_, true) => 1.0,
+                _ => v.fog[0] as f32,
+            },
             zenith: narrow(s.zenith),
-            fog_far: if v.under { 18.0 } else { v.fog[1] as f32 },
+            fog_far: match (v.lava, v.under) {
+                (true, _) => 2.4,
+                (_, true) => 18.0,
+                _ => v.fog[1] as f32,
+            },
             horizon: narrow(s.horizon),
-            haze: if v.under { 0.0 } else { (0.54 * (1.0 - s.cool * 0.8) * (1.0 - s.warm * 0.45) * v.haze) as f32 },
+            haze: if v.under || v.lava { 0.0 } else { (0.54 * (1.0 - s.cool * 0.8) * (1.0 - s.warm * 0.45) * v.haze) as f32 },
             glow: narrow(s.glow),
             low_fog: (0.1 + 0.14 * s.warm + 0.06 * s.cool) as f32,
             sun: narrow(s.sun),
@@ -237,11 +250,12 @@ impl FrameData {
             stars: if s.stars > 0.005 { s.stars as f32 } else { 0.0 },
             dots: sizes.dots * size[1] / screen[1],
             wisps: part(v.wisps),
-            ao: q.ao as f32,
+            ao: if v.lava { 0.0 } else { q.ao as f32 },
             finish: part(q.finish),
             bloom: q.bloom,
             flutter: 1.0,
-            spare: [0.0; 2],
+            lava: part(v.lava),
+            swim: v.swim as f32,
         }
     }
 }

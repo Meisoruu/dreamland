@@ -3,7 +3,7 @@
 use dreamland_core::blocks::home::{DIR, Home, variant};
 use dreamland_core::blocks::shapes::{Blocks, intersects};
 use dreamland_core::blocks::{
-    AIR, CACTUS, FURNACE, GLASS, Id, PLANKS, SPRING_WATER, STONE, WATER, WATER_FLOW_1, is_water, tables,
+    AIR, CACTUS, FURNACE, Id, PLANKS, SPRING_WATER, STONE, WATER, WATER_FLOW_1, full, is_water, tables,
 };
 use dreamland_core::config::{DAY_LENGTH, HEIGHT, PLAYER_HALF_W as W, REACH, body_height};
 use dreamland_core::items::inventory::{Button, clean_stack, named_stack};
@@ -61,7 +61,7 @@ fn room(id: Id) -> usize {
 
 /// Держит дверь, факел и забор
 fn support(id: Id) -> bool {
-    id != CACTUS && (tables().opaque[id as usize] != 0 || id == GLASS || home(id).is_some_and(|h| h.up))
+    id != CACTUS && (full(id) || home(id).is_some_and(|h| h.up))
 }
 
 fn empty(id: Id) -> bool {
@@ -73,9 +73,25 @@ fn shift([x, y, z]: Cell, d: u8, k: i32) -> Cell {
     [x + dx * k, y, z + dz * k]
 }
 
-/// Вторая половина двери или кровати
+/// Вторая половина двери, кровати или ковра
 fn other_half(p: Cell, h: &Home) -> Cell {
-    if h.item == "door" { if h.upper { down(p) } else { up(p) } } else { shift(p, h.d, if h.head { -1 } else { 1 }) }
+    match h.item {
+        "door" if h.upper => down(p),
+        "door" => up(p),
+        _ if h.rug && h.wall => {
+            if h.head {
+                down(p)
+            } else {
+                up(p)
+            }
+        }
+        _ => shift(p, h.d, if h.head { -1 } else { 1 }),
+    }
+}
+
+/// Занимает две клетки
+fn double(h: &Home) -> bool {
+    h.rug || h.item == "door" || h.item == "bed"
 }
 
 /// Куда смотрит игрок: одна из четырёх сторон
@@ -179,7 +195,7 @@ impl Game {
                 if !support(self.block(base)) {
                     id = AIR;
                 }
-            } else if (h.item == "door" || h.item == "bed") && !h.upper && !support(self.block(down(p))) {
+            } else if double(h) && !h.upper && !support(self.block(if h.rug && h.wall { shift(p, h.d, 1) } else { down(p) })) {
                 if self.break_home(p, block, AIR) {
                     self.drop_at(p, &[one(h.item)]);
                 }
@@ -214,9 +230,9 @@ impl Game {
     pub(super) fn break_home(&mut self, p: Cell, id: Id, result: Id) -> bool {
         let Some(h) = home(id) else { return false };
         let mut list = vec![(p, result)];
-        if h.item == "door" || h.item == "bed" {
+        if double(h) {
             let n = other_half(p, h);
-            let mine = |o: &&Home| o.item == h.item && o.d == h.d && other_half(n, o) == p;
+            let mine = |o: &&Home| o.item == h.item && o.d == h.d && o.wall == h.wall && other_half(n, o) == p;
             if self.home_at(n).filter(mine).is_some() {
                 list.push((n, if is_water(self.block(up(n))) { WATER_FLOW_1 } else { AIR }));
             }
@@ -245,7 +261,7 @@ impl Game {
 
     pub(super) fn place_home(&mut self, player: i32, p: Cell, id: Id, m: &Set) -> bool {
         let Some(h) = home(id) else { return false };
-        let (item, cur) = (h.item, self.block(p));
+        let (item, cur, mut p) = (h.item, self.block(p), p);
         let mut extra: Option<(Cell, Id)> = None;
         let placed = if !empty(cur) {
             // Вторая плита в ту же клетку — целый блок
@@ -268,6 +284,24 @@ impl Game {
                     return false;
                 }
                 extra = variant(item, d, 1).map(|b| (head, b));
+            } else if h.rug {
+                let free = |q: Cell| soft(q) && self.block(q) == AIR;
+                let (head, back) = match m.wall {
+                    Some(wall) => {
+                        (d, state) = (wall, 2);
+                        // Над целью занято — вешаем головой сюда, а хвостом ниже
+                        if !free(up(p)) {
+                            p = down(p);
+                        }
+                        (up(p), [shift(p, d, 1), shift(up(p), d, 1)])
+                    }
+                    None => (shift(p, d, 1), [down(p), down(shift(p, d, 1))]),
+                };
+                if !free(p) || !free(head) || !near(self.who(player), p) || !back.iter().all(|&q| support(self.block(q))) {
+                    self.say(player, "Ковру нужны две свободные клетки, и обе — с опорой");
+                    return false;
+                }
+                extra = variant(item, d, state + 1).map(|b| (head, b));
             } else if h.torch {
                 if is_water(cur) {
                     return false;

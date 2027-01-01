@@ -32,6 +32,8 @@ pub const WEATHER: [&str; 6] = ["ясно", "облачно", "пасмурно"
 const FLOWERS: [&str; 4] = ["daisy", "poppy", "cornflower", "sunflower"];
 const COMPOST: [&str; 11] =
     ["wheat", "seeds", "tomato_seed", "tall_grass", "fern", "bush", "apple", "berries", "carrot", "potato", "tomato"];
+/// Чем удобряют посевы и саженцы
+const MANURE: [&str; 2] = ["fertilizer", "poop"];
 /// Столько столбцов и клеток помним, дальше — заново
 const REMEMBER: usize = 8192;
 /// Сколько держать еду, мс: от и до
@@ -442,7 +444,7 @@ impl Game {
     }
 
     /// Потратить одну штуку; give — что остаётся в руке взамен
-    fn spend(&mut self, id: i32, slot: usize, give: Option<&str>) {
+    pub(super) fn spend(&mut self, id: i32, slot: usize, give: Option<&str>) {
         let survival = self.survival();
         let s = self.who_mut(id);
         if survival {
@@ -489,6 +491,9 @@ impl Game {
         let item = s.item(Some(slot));
         let name = item.map_or("", Item::name);
         let (FarmOp::Till(p) | FarmOp::Fill(p) | FarmOp::Pour(p) | FarmOp::Touch(p)) = op else {
+            if op == FarmOp::Throw && name == "poop" {
+                return self.throw_poop(id, slot);
+            }
             return self.stock_action(id, slot, item, op);
         };
         if !near(s, p) || matches!(op, FarmOp::Fill(_) | FarmOp::Pour(_)) && !self.sees(id, p) {
@@ -596,7 +601,7 @@ impl Game {
             if g.ripe {
                 return self.harvest(p, b, g);
             }
-            if name == "fertilizer" {
+            if MANURE.contains(&name) {
                 if self.farm.plots.get(down(p)).is_none() {
                     return;
                 }
@@ -605,7 +610,7 @@ impl Game {
                 return self.spend(id, slot, None);
             }
         }
-        if name == "fertilizer" && self.feed_sapling(p) {
+        if MANURE.contains(&name) && self.feed_sapling(p) {
             self.farm_fx(p, "grow");
             return self.spend(id, slot, None);
         }
@@ -941,6 +946,7 @@ impl Game {
                     }
                 }
                 Effect::Drop(p, st) => self.drop_at(p, &[st]),
+                Effect::Dung { at, speed } => self.dung(at, speed),
                 Effect::Dirty => self.dirty(),
             }
         }

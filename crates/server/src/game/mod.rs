@@ -14,6 +14,7 @@ mod items;
 mod login;
 mod moves;
 mod needs;
+mod poop;
 mod saplings;
 mod session;
 
@@ -153,6 +154,8 @@ pub struct Game {
     saplings: saplings::Saplings,
     stock: Stock,
     fires: needs::Fires,
+    /// Какашки в воздухе
+    poops: Vec<crate::poop::Lump>,
 }
 
 impl Game {
@@ -199,6 +202,7 @@ impl Game {
             enemies,
             stock: Stock::default(),
             fires: needs::Fires::default(),
+            poops: Vec::new(),
         };
         game.chore(Chore::Save, 30_000.0);
         if !game.local {
@@ -638,6 +642,7 @@ impl Game {
         land::tick(self, now, dt);
         self.tick_drops(dt);
         self.tick_needs(dt);
+        self.tick_poops(dt);
         self.flock_dt += dt;
         if self.flock_dt >= 0.1 {
             let dt = std::mem::take(&mut self.flock_dt);

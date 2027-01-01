@@ -12,7 +12,8 @@ use indexmap::IndexSet;
 pub const REGION: i32 = 32;
 const MAGIC: &[u8; 4] = b"KBRG";
 /// Блоки, которых в игре больше нет: в старых мирах на их месте воздух
-const REMOVED: [&str; 8] = ["cap", "ruby_cap", "stem", "crown", "stalagmite", "stalactite", "dripstone", "mycelium"];
+const REMOVED: [&str; 10] =
+    ["cap", "ruby_cap", "stem", "crown", "stalagmite", "stalactite", "dripstone", "mycelium", "crystal", "amethyst"];
 
 /// Чанк в регионе (`z · 32 + x`), индекс блока, блок
 pub type Entry = (u16, u16, Id);
@@ -127,4 +128,24 @@ pub fn decode(buf: &[u8]) -> Result<Vec<Entry>, String> {
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dreamland_core::blocks::{GRANITE, OBSIDIAN, STONE};
+
+    /// Мир, где стояли убранные кристаллы, открывается: на их месте воздух, остальное цело
+    #[test]
+    fn crystals_of_old_worlds_turn_into_air() {
+        let mut file = encode(&[(0, 300, GRANITE), (0, 301, OBSIDIAN), (1, 302, STONE)]);
+        for (now, was) in [(b"granite".as_slice(), b"crystal".as_slice()), (b"obsidian", b"amethyst")] {
+            let at = file.windows(now.len()).position(|w| w == now).unwrap();
+            file[at..][..was.len()].copy_from_slice(was);
+        }
+        let end = file.len() - 4;
+        let sum = crc32(&file[..end]);
+        file[end..].copy_from_slice(&sum.to_le_bytes());
+        assert_eq!(decode(&file).unwrap(), [(0, 300, AIR), (0, 301, AIR), (1, 302, STONE)]);
+    }
 }

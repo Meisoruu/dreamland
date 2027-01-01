@@ -97,3 +97,20 @@ fn garbage_does_not_crash() {
         }
     }
 }
+
+/// Какашек прежняя игра не знала: записей нет, сверяем с самими собой
+#[test]
+fn poop_goes_there_and_back() {
+    use dreamland_core::math::Point;
+    let at = Point::new(1.5, -2.25, 3.0);
+    for m in [
+        FromServer::Poop { at, speed: Point::new(0.5, 15.0, -1.0) },
+        FromServer::Splat { at, face: 5 },
+        FromServer::PoopHit { id: 7, head: true, at },
+    ] {
+        assert_eq!(FromServer::parse(&written(&m)), Some(m));
+    }
+    let mut bad = written(&FromServer::Splat { at, face: 0 });
+    bad["face"] = 6.into();
+    assert_eq!(FromServer::parse(&bad), None, "такой грани нет");
+}

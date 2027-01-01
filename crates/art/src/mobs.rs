@@ -234,22 +234,51 @@ pub enum Skin {
     Skeleton,
     Dusk,
     Crag,
+    Bear,
+}
+
+/// Силуэт человека в разной величине: вдали картинка ложится на экран без сжатия и не рябит
+pub fn far() -> Vec<Picture> {
+    let whole = read_png(include_bytes!("../data/far.png")).expect("силуэт");
+    [10, 12, 14, 16, 18, 20, 23, 26, 30, 35, 41, 48, 56, 66, 78, 92, 128, 256].map(|high| shrink(&whole, high)).into()
+}
+
+/// Уменьшить по прозрачности: каждая точка — среднее по своему куску
+fn shrink(p: &Picture, high: u32) -> Picture {
+    let k = f64::from(p.height) / f64::from(high);
+    let mut out = Picture::new((f64::from(p.width) / k).round().max(1.0) as u32, high);
+    let wide = f64::from(p.width) / f64::from(out.width);
+    let cover = |from: f64, to: f64, i: u32| (to.min(f64::from(i) + 1.0) - from.max(f64::from(i))).max(0.0);
+    for y in 0..out.height {
+        for x in 0..out.width {
+            let ([l, r], [t, b]) = ([x, x + 1].map(|v| f64::from(v) * wide), [y, y + 1].map(|v| f64::from(v) * k));
+            let mut sum = 0.0;
+            for v in t as u32..(b.ceil() as u32).min(p.height) {
+                for u in l as u32..(r.ceil() as u32).min(p.width) {
+                    sum += f64::from(p.at(u, v)[3]) * cover(l, r, u) * cover(t, b, v);
+                }
+            }
+            out.set(x, y, [255, 255, 255, (sum / (wide * k)).round() as u8]);
+        }
+    }
+    out
 }
 
 impl Skin {
-    pub const ALL: [Self; 3] = [Self::Skeleton, Self::Dusk, Self::Crag];
+    pub const ALL: [Self; 4] = [Self::Skeleton, Self::Dusk, Self::Crag, Self::Bear];
 
     pub fn picture(self) -> Picture {
         let png: &[u8] = match self {
             Self::Skeleton => include_bytes!("../data/skeleton.png"),
             Self::Dusk => include_bytes!("../data/dusk.png"),
             Self::Crag => include_bytes!("../data/crag.png"),
+            Self::Bear => include_bytes!("../data/bear.png"),
         };
         read_png(png).expect("картинка моба")
     }
 
     fn side(self) -> u32 {
-        [11, 8, 9][self as usize]
+        [11, 8, 9, 8][self as usize]
     }
 
     /// Где на картинке ячейка коробки

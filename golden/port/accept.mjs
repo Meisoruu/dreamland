@@ -14,6 +14,7 @@ const old = await load(reference, 'tests/helpers.mjs');
 const fresh = await load(tree(reference), 'helpers.mjs');
 const { unpackInventory } = await load(reference, 'game/js/inventory.js');
 const { WorldStore } = await load(reference, 'server/world-store.mjs');
+const { BLOCKS } = await load(reference, 'game/js/blocks.js');
 const { sleep } = old;
 const LAND = { mode: 'creative', animals: true };
 
@@ -36,7 +37,8 @@ if (what === 'js-server') {
   });
 }
 
-// ——— Мир создан одной игрой, продолжен другой, снова открыт первой ———
+// ——— Мир создан прежней игрой, продолжен новой, потом снова открыт прежней или ещё раз новой ———
+// Миры, которые создаёт новая игра, сюда не годятся: с 2.3.0 у них другая земля, и бот, который ищет поверхность прежней игрой, её не знает.
 async function day(side, dir, n) {
   const s = await side.startServer({ dir, seed: null, ...LAND });
   const token = s.server.hostToken;
@@ -125,7 +127,7 @@ async function day(side, dir, n) {
   // Вещи разлетелись: идти к ближайшей, пока не соберутся все. Упёрся в стену — сервер вернёт, идти иначе
   for (let i = 0, to, aside = 0; a.graves.length; i++) {
     const near = [...a.things?.values() ?? []].map((e) => [...e, Math.hypot(e[3] - pos.x, e[4] - pos.y, e[5] - pos.z)]).filter((e) => e[6] < 12).sort((p, q) => p[6] - q[6])[0];
-    assert.ok(i < 500, `вещи не собрались: ${side === old ? 'JavaScript' : 'Rust'}, день ${n}, игрок ${JSON.stringify(pos)}, метка ${a.graves[0]}, ближайшая ${near}`);
+    assert.ok(i < 500, `вещи не собрались: ${side === old ? 'JavaScript' : 'Rust'}, день ${n}, игрок ${JSON.stringify(pos)}, метка ${a.graves[0]}, ближайшая ${near}, столбик над вещью ${near && Array.from({ length: 9 }, (_, k) => BLOCKS[s.world.get(Math.floor(near[3]), Math.floor(near[4]) - 1 + k, Math.floor(near[5]))]?.name)}`);
     const [, x, y, z] = near ? [0, ...near.slice(3, 6)] : a.graves[0], back = a.inbox.findLast((m) => m.type === 'correct');
     if (back) Object.assign(pos, { x: back.x, y: back.y, z: back.z });
     a.inbox = a.inbox.filter((m) => m.type !== 'correct');
@@ -159,9 +161,11 @@ async function worlds() {
     }
     return out;
   };
-  for (const c of await Promise.all([chain([old, fresh, old]), chain([fresh, old, fresh])])) {
+  for (const c of await Promise.all([chain([old, fresh, old]), chain([old, fresh, fresh])])) {
     for (const [who, r] of c) console.log(`${who}: выкопано → ${r.dug}, в сундуке ${JSON.stringify(r.inBox)}, после смерти собрано ${r.kept.join(' ')}, мест смерти ${r.deaths}`);
-    assert.equal(new Set(c.map(([, r]) => r.keys)).size, 1, 'разные поля в level.json:\n' + c.map(([who, r]) => `${who}: ${r.keys}`).join('\n'));
+    // Новая игра дописывает в level.json свои поля, но ни одного прежнего не теряет
+    const [first, ...rest] = c.map(([, r]) => r.keys.split(' '));
+    for (const keys of rest) assert.deepEqual(first.filter((k) => !keys.includes(k)), [], 'пропали поля level.json');
     console.log('  мир читают обе игры\n');
   }
 }
@@ -181,7 +185,7 @@ async function crowd() {
     let bytes = 0;
     const bots = [];
     for (let i = 0; i < 16; i++) {
-      const b = await old.Bot.connect(+port);
+      const b = await (name === 'Rust' ? fresh : old).Bot.connect(+port);
       await b.hello({ nick: `Бот${i}` });
       b.ws.on('message', (d) => (bytes += d.length));
       b.at = { ...b.welcome.pos };
@@ -239,7 +243,7 @@ async function kill() {
       p.stderr.setEncoding('utf8').on('data', (d) => (out += d));
       while (!/Готово: порт (\d+)/.test(out)) { assert.equal(p.exitCode, null, out); await sleep(10); }
       assert.ok(!/Внимание/.test(out), out); // мир, открытый после прошлого убийства, — без потерь и восстановлений
-      const b = await old.Bot.connect(+out.match(/порт (\d+)/)[1]);
+      const b = await fresh.Bot.connect(+out.match(/порт (\d+)/)[1]);
       await b.hello({ nick: 'Аня', token: 'x' });
       const c = b.welcome.pos, spot = { x: Math.floor(c.x) + 1, y: Math.floor(c.y) + 2, z: Math.floor(c.z) };
       b.send({ type: 'set', ...spot, b: n % 2 ? 'stone' : 'planks' });

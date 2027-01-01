@@ -20,18 +20,10 @@ const ROCKS: [(&str, &str); 13] = [
     ("lava_thin", "Край лавы"),
 ];
 
-const SHAPES: [Shape; 8] = [
-    (
-        "crystal",
-        "Лазурный кристалл",
-        &[
-            ([1, 0, 3, 5, 8, 8], None),
-            ([5, 0, 5, 11, 15, 11], None),
-            ([7, 15, 7, 10, 16, 10], None),
-            ([10, 0, 9, 15, 10, 14], None),
-        ],
-    ),
-    ("amethyst", "Аметист", &[([3, 6, 4, 8, 16, 9], None), ([8, 1, 7, 13, 16, 12], None)]),
+/// Пустые номера: здесь были лазурный кристалл и аметист. Сюда можно поставить новые блоки
+const FREE: [&str; 2] = ["free_1", "free_2"];
+
+const SHAPES: [Shape; 6] = [
     ("roots", "Корешки", &[([3, 2, 2, 5, 16, 4], None), ([6, 9, 4, 9, 16, 8], None), ([10, 5, 9, 12, 16, 11], None)]),
     (
         "rail",
@@ -103,6 +95,9 @@ pub(super) fn install(b: &mut Builder) {
     for (name, title) in ROCKS {
         let kind = if name.starts_with("lava") { Kind::Cutout } else { Kind::Solid };
         b.def(name, title, kind, [name; 3]);
+    }
+    for name in FREE {
+        b.def(name, "", Kind::Air, [name; 3]);
     }
     for (name, title, boxes) in SHAPES {
         let id = b.def(name, title, Kind::Cutout, [name; 3]);

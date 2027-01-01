@@ -25,6 +25,8 @@ pub struct Home {
     pub wet: u8,
     pub torch: bool,
     pub wall: bool,
+    /// Ковёр: по нему ходят, он ничему не мешает
+    pub rug: bool,
 }
 
 pub fn rotate_xz(x: f64, z: f64, d: u8) -> [f64; 2] {
@@ -325,6 +327,64 @@ fn torch(b: &mut Builder, i: u8) {
     let home =
         Home { item: "torch", d: if wall { i - 1 } else { 0 }, state: u8::from(wall), torch: true, wall, ..Home::default() };
     register(b, "Факел", home, &parts, None);
+}
+
+/// Ковёр из медвежьей шкуры, две клетки головой вперёд: толщина — третье и шестое число, z от носа к хвосту.
+/// Нарисован в Blockbench: `art/bear-rug.bbmodel`, коробки те же
+const RUG: [[f64; 6]; 18] = [
+    [5., 0., 4., 11., 4., 9.],    // голова
+    [6., 0., 1., 10., 2.5, 4.],   // морда
+    [7., 1., 0.5, 9., 2.5, 1.],   // нос
+    [5., 4., 7.5, 6.5, 5.5, 8.5], // уши
+    [9.5, 4., 7.5, 11., 5.5, 8.5],
+    [5., 0., 9., 11., 1.5, 12.], // шея
+    [0., 0., 7., 4., 1., 11.],   // передние лапы
+    [12., 0., 7., 16., 1., 11.],
+    [1., 0., 11., 5., 1., 12.],
+    [11., 0., 11., 15., 1., 12.],
+    [1., 0., 12., 15., 1., 16.], // плечи
+    [2., 0., 16., 14., 1., 21.], // спина
+    [3., 0., 21., 13., 1., 25.],
+    [1., 0., 25., 15., 1., 27.],
+    [0., 0., 27., 4., 1., 31.], // задние лапы
+    [12., 0., 27., 16., 1., 31.],
+    [5., 0., 27., 11., 1., 28.5],
+    [7., 0., 28.5, 9., 1., 30.5], // хвост
+];
+
+/// Номера — после всех прежних блоков
+pub(super) fn install_rug(b: &mut Builder) {
+    for d in 0..4 {
+        for state in 0..4 {
+            rug(b, d, state & 1 != 0, state & 2 != 0);
+        }
+    }
+}
+
+/// На стене та же шкура стоит: голова вверху, спина к стене
+fn rug(b: &mut Builder, d: u8, head: bool, wall: bool) {
+    const HEAD: [&str; 4] = ["bear_rug_head", "bear_rug_head_1", "bear_rug_head_2", "bear_rug_head_3"];
+    const TAIL: [&str; 4] = ["bear_rug_tail", "bear_rug_tail_1", "bear_rug_tail_2", "bear_rug_tail_3"];
+    let art = if head { HEAD } else { TAIL };
+    let shift = if head { 0. } else { 16. };
+    let parts: Vec<Part> = (RUG.iter().enumerate())
+        .filter(|(_, v)| (v[2] < 16.) == head)
+        .map(|(i, &[x, y, z, x1, y1, z1])| {
+            let (z, z1) = (z - shift, z1 - shift);
+            let mut faces = ["bear_rug_fur"; 6];
+            // Плитка верха не поворачивается вместе с блоком, поэтому на полу она у каждой стороны своя
+            if wall {
+                faces[5] = art[0];
+            } else {
+                faces[3] = art[d as usize];
+            }
+            let skin = Skin::Own(if i == 2 { ["bear_rug_dark"; 6] } else { faces });
+            let v = if wall { [x, 16. - z1, y, x1, 16. - z, y1] } else { [x, y, z, x1, y1, z1] };
+            Part { v, skin, motion: 0, from: None }
+        })
+        .collect();
+    let home = Home { item: "bear_rug", d, state: u8::from(head) + 2 * u8::from(wall), head, wall, rug: true, ..Home::default() };
+    register(b, "Ковёр из шкуры медведя", home, &parts, None);
 }
 
 /// Номер блока дома: предмет, сторона, состояние

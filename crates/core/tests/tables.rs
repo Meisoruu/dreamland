@@ -10,6 +10,10 @@ fn golden() -> Value {
 fn nums(v: &Value) -> Vec<f64> {
     v.as_array().unwrap().iter().map(|n| n.as_f64().unwrap()).collect()
 }
+/// Кристаллы из игры убраны, их номера пусты
+fn freed(id: usize) -> bool {
+    blocks::is_free(id as u16)
+}
 fn truthy(v: &Value) -> bool {
     match v {
         Value::Null => false,
@@ -25,7 +29,9 @@ fn tiles_and_blocks_have_the_same_numbers() {
     let g = golden();
     let names: Vec<&str> = g["tileNames"].as_array().unwrap().iter().map(|n| n.as_str().unwrap()).collect();
     // Прежние номера те же; новое, чего в прежней игре нет, — только в конце
-    assert_eq!(names, TILE_NAMES[..names.len()]);
+    for (js, rs) in names.iter().zip(TILE_NAMES) {
+        assert!(*js == rs || (matches!(*js, "crystal" | "amethyst") && rs.starts_with("free_")), "{rs}, а была {js}");
+    }
     assert_eq!(
         TILE_NAMES[names.len()..],
         [
@@ -34,7 +40,17 @@ fn tiles_and_blocks_have_the_same_numbers() {
             "bloom_birch_sapling",
             "bloom_spruce_sapling",
             "bloom_acacia_sapling",
-            "bloom_willow_sapling"
+            "bloom_willow_sapling",
+            "bear_rug_head",
+            "bear_rug_head_1",
+            "bear_rug_head_2",
+            "bear_rug_head_3",
+            "bear_rug_tail",
+            "bear_rug_tail_1",
+            "bear_rug_tail_2",
+            "bear_rug_tail_3",
+            "bear_rug_fur",
+            "bear_rug_dark",
         ]
     );
     let t = tables();
@@ -43,7 +59,9 @@ fn tiles_and_blocks_have_the_same_numbers() {
     let logs = ["log", "birch_log", "spruce_log", "acacia_log"].map(|l| [format!("{l}_x"), format!("{l}_z")]);
     assert_eq!(ours[0], "diamond_ore");
     assert_eq!(ours[1..9], *logs.as_flattened());
-    assert_eq!(ours[9..], ["oak_sapling", "birch_sapling", "spruce_sapling", "acacia_sapling", "willow_sapling"]);
+    assert_eq!(ours[9..14], ["oak_sapling", "birch_sapling", "spruce_sapling", "acacia_sapling", "willow_sapling"]);
+    let rug = (0..4).flat_map(|d| (0..4).map(move |s| if s + d == 0 { "bear_rug".into() } else { format!("bear_rug_{s}_{d}") }));
+    assert_eq!(ours[14..], rug.collect::<Vec<String>>());
     for (js, rs) in list.iter().zip(&t.blocks) {
         let kind = match rs.kind {
             Kind::Air => "air",
@@ -52,9 +70,15 @@ fn tiles_and_blocks_have_the_same_numbers() {
             Kind::Water => "water",
         };
         assert_eq!(js["id"], rs.id);
+        if freed(rs.id.into()) {
+            assert!(matches!(js["name"].as_str(), Some("crystal" | "amethyst")));
+            assert!(rs.kind == Kind::Air && !blocks::placeable(rs.id) && t.models[usize::from(rs.id)].is_empty());
+            continue;
+        }
         assert_eq!(js["name"], rs.name.as_str(), "блок {}", rs.id);
         assert_eq!(js["title"], rs.title.as_str(), "блок {}", rs.name);
-        assert_eq!(js["kind"], kind, "блок {}", rs.name);
+        // Лёд был непрозрачным
+        assert_eq!(js["kind"], if rs.id == blocks::ICE { "solid" } else { kind }, "блок {}", rs.name);
         assert_eq!(nums(&js["tiles"]), rs.tiles.map(f64::from), "плитки {}", rs.name);
     }
 }
@@ -71,7 +95,8 @@ fn property_tables_match() {
         }
         let row = js.len() / 512; // чисел на один блок в таблицах на все номера
         for (i, (a, b)) in js.iter().zip(&ours).enumerate() {
-            assert!(a == b || (row > 0 && i / row >= new), "{key}[{i}]: {b}, а было {a}");
+            let clear = row == 1 && i == usize::from(blocks::ICE) && ["opaque", "cullSame"].contains(&key);
+            assert!(a == b || clear || (row > 0 && (i / row >= new || freed(i / row))), "{key}[{i}]: {b}, а было {a}");
         }
         assert_eq!(js.len(), ours.len(), "{key}");
     };
@@ -92,7 +117,9 @@ fn property_tables_match() {
     for (i, v) in g["liquidHeight"].as_array().unwrap().iter().enumerate() {
         let id = i as u16;
         assert_eq!(nums(v), [blocks::liquid_height(id, 0), blocks::liquid_height(id, blocks::WATER)], "высота воды {id}");
-        assert_eq!(nums(&g["emitColor"][i]), blocks::emit_color(id), "оттенок {id}");
+        if !freed(i) {
+            assert_eq!(nums(&g["emitColor"][i]), blocks::emit_color(id), "оттенок {id}");
+        }
     }
     for (key, ours) in [("lavaIds", blocks::LAVA_IDS.to_vec()), ("roots", blocks::roots::ROOTS.to_vec())] {
         same(key, ours.iter().map(|&v| f64::from(v)).collect());
@@ -106,7 +133,7 @@ fn models_match() {
     let (g, t) = (golden(), tables());
     let list = g["models"].as_array().unwrap();
     // Саженцев в прежней игре нет
-    for (i, ours) in t.models.iter().enumerate().take(usize::from(blocks::OAK_SAPLING)) {
+    for (i, ours) in t.models.iter().enumerate().take(usize::from(blocks::OAK_SAPLING)).filter(|m| !freed(m.0)) {
         let name = &t.blocks[i].name;
         let js = list.get(i).filter(|v| !v.is_null());
         assert_eq!(js.is_some(), !ours.is_empty(), "модель {name}");
@@ -127,7 +154,7 @@ fn models_match() {
 #[test]
 fn home_and_farm_states_match() {
     let (g, t) = (golden(), tables());
-    for (i, ours) in t.home.iter().enumerate() {
+    for (i, ours) in t.home.iter().enumerate().take(usize::from(blocks::OAK_SAPLING)) {
         let js = g["home"].get(i).unwrap_or(&Value::Null);
         assert_eq!(js.is_null(), ours.is_none(), "дом {i}");
         let Some(h) = ours else { continue };

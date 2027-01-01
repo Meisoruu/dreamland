@@ -78,6 +78,7 @@ impl Ears {
                     Cmd::Play(name, v * k, side)
                 }
                 Cue::World(name, v, side) => Cmd::Play(name, v * world, side),
+                Cue::Beast(name, v, side, rate) => Cmd::Rated(name, v * world, side, rate),
                 Cue::Spin(seconds) => Cmd::Spin(seconds),
                 Cue::StopSpin => Cmd::StopSpin,
                 Cue::Ring(seconds) => Cmd::Ring(seconds),

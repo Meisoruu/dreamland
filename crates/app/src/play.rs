@@ -209,6 +209,19 @@ impl Play {
                 (s.player.yaw, s.player.pitch) = ((-x).atan2(-z), y.atan2(x.hypot(z)));
                 self.frame();
             }
+            // Взгляд на человека вдалеке; число — на сколько градусов мимо
+            ("figure", &[aside]) => {
+                let s = self.shell.session.as_mut().ok_or("нет мира")?;
+                let (at, eye) = (s.stranger.stand.ok_or("его нет")?.at, s.camera.at);
+                let [x, y, z] = [at.x - eye.x, at.y + 1.0 - eye.y, at.z - eye.z];
+                (s.player.yaw, s.player.pitch) = ((-x).atan2(-z) + aside.to_radians(), y.atan2(x.hypot(z)));
+                self.frame();
+            }
+            // Убрать его, не сходя с места: снимок для сравнения
+            ("nobody", _) => {
+                self.shell.session.as_mut().ok_or("нет мира")?.stranger.stand = None;
+                self.frame();
+            }
             ("chat", _) => {
                 let s = self.shell.session.as_mut().ok_or("нет мира")?;
                 s.command(rest);
@@ -290,6 +303,7 @@ impl Play {
                 sway: f(&set["sway"]),
                 fov: f(&set["fov"]),
                 under: v["under"] == true,
+                lava: v["lava"] == true,
                 level,
             };
             let s = self.shell.session.as_mut().ok_or("нет мира")?;
@@ -384,7 +398,9 @@ impl Play {
             if let Some(s) = &mut self.shell.session {
                 for cue in s.cues.drain(..) {
                     let (name, gain, side) = match cue {
-                        Cue::Sound(name, gain, side) | Cue::World(name, gain, side) => (name, gain, side),
+                        Cue::Sound(name, gain, side) | Cue::World(name, gain, side) | Cue::Beast(name, gain, side, _) => {
+                            (name, gain, side)
+                        }
                         Cue::Spin(t) => ("меч крутится", t, 0.0),
                         Cue::Ring(t) => ("звон", t, 0.0),
                         Cue::Music(name) => (name, 1.0, 0.0),

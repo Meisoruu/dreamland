@@ -145,12 +145,18 @@ pub fn water_level(id: Id) -> i32 {
     if (WATER_FLOW_1..=WATER_FLOW_7).contains(&id) { i32::from(id - WATER_FLOW_1) + 1 } else { 0 }
 }
 
-/// Высота воды в клетке: 0 — это не вода, 1 — над ней тоже вода
+/// Целый куб: на него можно ставить, за ним не дует. Стекло и лёд прозрачны, но тоже целые
+#[inline]
+pub fn full(id: Id) -> bool {
+    tables().opaque[id as usize] != 0 || matches!(id, GLASS | ICE)
+}
+
+/// Высота воды в клетке: 0 — это не вода, 1 — над ней тоже вода или лёд
 #[inline]
 pub fn liquid_height(id: Id, above: Id) -> f64 {
     if !is_water(id) {
         0.0
-    } else if is_water(above) {
+    } else if is_water(above) || (above == ICE && water_level(id) == 0) {
         1.0
     } else {
         match water_level(id) {
@@ -191,7 +197,12 @@ pub fn is_model_item(id: Id) -> bool {
     is_campfire(id) || id == LANTERN || roots::is_roots(id) || home::variant("torch", 0, 0) == Some(id)
 }
 
-/// Порода, кристалл, рельсы — всё, что игра добавила с пещерами
+/// Пустой номер: такого блока в игре нет, место ждёт нового
+pub fn is_free(id: Id) -> bool {
+    matches!(id, FREE_1 | FREE_2)
+}
+
+/// Порода, руда, рельсы — всё, что игра добавила с пещерами
 pub fn is_cave(name: &str) -> bool {
     caves::names().any(|n| n == name)
 }
@@ -339,6 +350,7 @@ fn build() -> Tables {
     caves::install_newest(&mut b);
     logs::install(&mut b);
     saplings::install(&mut b);
+    home::install_rug(&mut b);
     finish(b)
 }
 
@@ -370,7 +382,7 @@ fn finish(b: Builder) -> Tables {
     for b in &t.blocks {
         let i = b.id as usize;
         t.opaque[i] = u8::from(b.kind == Kind::Solid);
-        let thin = t.home[i].as_ref().is_some_and(|h| h.torch) || t.farm[i].as_ref().is_some_and(|f| f.plant);
+        let thin = t.home[i].as_ref().is_some_and(|h| h.torch || h.rug) || t.farm[i].as_ref().is_some_and(|f| f.plant);
         t.solid[i] = u8::from(!thin && matches!(b.kind, Kind::Solid | Kind::Cutout));
         t.liquid[i] = u8::from(b.kind == Kind::Water);
         t.tile_of[i] = b.tiles;
@@ -385,6 +397,7 @@ fn finish(b: Builder) -> Tables {
         t.low[i] = lava_height(id, AIR) as f32;
     }
     t.cull_same[GLASS as usize] = 1;
+    t.cull_same[ICE as usize] = 1;
     t.log_kind[LOG as usize] = 1;
     t.leaf_kind[LEAVES as usize] = 1;
     t.sand_kind[SAND as usize] = 1;

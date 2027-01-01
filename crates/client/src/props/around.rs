@@ -1,15 +1,17 @@
 //! Живое и летучее вокруг: овцы, коровы, куры, враги, частицы, погода, огонь, тени вещей и столбы над местами смерти.
 
 use dreamland_art::mobs::{self, Skin};
+use dreamland_art::poop;
 use dreamland_art::shelf::{Cast, MeshId, Paint, PictureId, PuppetId, Shelf};
 use dreamland_core::blocks::shapes::Blocks;
-use dreamland_core::blocks::tables;
+use dreamland_core::blocks::{full, tables};
+use dreamland_core::items::Item;
 use dreamland_core::math::{Point, floor, smoothstep};
 use dreamland_core::mobs::cow::grown;
 use dreamland_core::mobs::sheep::rig::{FACE_PART, wool_tint};
-use glam::{Affine3A, DAffine3, DQuat, DVec3};
+use glam::{Affine3A, DAffine3, DQuat, DVec3, EulerRot};
 
-use super::{Dress, HURT, PLAIN, Props, hex};
+use super::{Dress, HURT, Look, PLAIN, Props, hex};
 use crate::creatures::{Foe, Rig};
 use crate::debug::edges;
 use crate::drops::Lying;
@@ -20,7 +22,9 @@ use crate::mobs::bones::EYE;
 use crate::mobs::model::Part;
 use crate::mobs::{cow, flock};
 use crate::particles::Pool;
+use crate::poop::patches;
 use crate::session::Session;
+use crate::stranger::{Stand, TALL, WIDE};
 use crate::studio::Studio;
 
 /// Раненый враг вспыхивает
@@ -37,6 +41,17 @@ const WEATHER: f64 = 0.87;
 const SHADOW: [f64; 2] = [0.34, 0.48];
 /// Участков тени в кадре
 const SHADOWS: usize = 512;
+/// Человек вдалеке почти чёрный: светлеет только от дымки, как деревья рядом
+const INK: f64 = 0.03;
+/// и дымки на нём вдвое меньше, чем на них: он чуть темнее
+const HAZE: f32 = 0.5;
+
+/// Какашка в полёте: ширина, блоков
+const FLYING: f64 = 0.36;
+/// Следы видны не дальше
+const SPLAT_RANGE: f64 = 64.0;
+/// Грани блока темнее верха: −X, +X, −Y, +Y, −Z, +Z
+const SIDES: [f64; 6] = [0.72, 0.72, 0.5, 1.0, 0.86, 0.86];
 
 /// Модели и картинки мобов и эффектов
 pub struct Models {
@@ -48,13 +63,16 @@ pub struct Models {
     foe: MeshId,
     /// Модели из Blockbench: общий куб и картинки по порядку `Skin::ALL`
     skin: MeshId,
-    skins: [PictureId; 3],
+    skins: [PictureId; 4],
     blade: (MeshId, PictureId),
     halo: (MeshId, PictureId),
     sprites: PictureId,
     flame: (MeshId, PictureId),
     beam: (MeshId, PictureId),
     shadow: (MeshId, PictureId),
+    splat: PictureId,
+    /// Человек вдалеке: картинки разной высоты, точек
+    far: Vec<(u32, PictureId)>,
 }
 
 impl Models {
@@ -78,6 +96,8 @@ impl Models {
             flame,
             beam,
             shadow,
+            splat: s.picture(poop::splat()),
+            far: mobs::far().into_iter().map(|p| (p.height, s.picture(p))).collect(),
         }
     }
 }
@@ -121,12 +141,28 @@ impl Props {
             let place = DAffine3::from_scale_rotation_translation(size, DQuat::IDENTITY, at(m.at) + p);
             self.put(self.cube, self.white, place, Dress { light: hex(m.color), ..PLAIN });
         }
+        self.stranger(s);
         self.flames(s);
         self.beams(s);
+        self.poops(s);
         let mut left = SHADOWS;
         for d in s.drops.list.values().filter(|d| !d.flying()) {
             self.shadow(s, d, &mut left);
         }
+    }
+
+    /// Человек вдалеке: силуэт лицом к игроку. Картинка — точка в точку, иначе издали он мерцал бы
+    fn stranger(&mut self, s: &Session) {
+        let Some(Stand { at: feet, .. }) = s.stranger.stand else { return };
+        let p = Point::new(feet.x, feet.y + TALL / 2.0, feet.z);
+        let to = self.eye - at(p);
+        let dots = TALL / to.length() / (2.0 * (s.fov.to_radians() / 2.0).tan()) * self.high;
+        let Some(&(_, picture)) = self.models.far.iter().min_by_key(|(h, _)| (f64::from(*h) - dots).abs() as u32) else { return };
+        let light = self.lit(s, p).map(|c| c * INK);
+        self.air *= HAZE;
+        let turn = DQuat::from_rotation_y(to.x.atan2(to.z));
+        let place = DAffine3::from_scale_rotation_translation(DVec3::new(WIDE, TALL, 1.0), turn, at(p));
+        self.put(self.card, picture, place, Dress { paint: Paint::Glass, light, ..PLAIN });
     }
 
     /// Корова целиком: `place` — в мире, `skin` — матрицы её костей
@@ -230,6 +266,7 @@ impl Props {
                     self.put(mesh, picture, place, Dress { light: hurt(light), ..PLAIN });
                 }
             }
+            Rig::Furry(r) => self.bricks(Skin::Bear, &r.parts, &f.body.places, 1.0, light, hurt),
             Rig::Rocky(r) => self.bricks(Skin::Crag, &r.parts, &f.body.places, r.glow, light, hurt),
         }
     }
@@ -297,6 +334,30 @@ impl Props {
         }
     }
 
+    /// Летящие какашки кувыркаются; следы от них лежат на стенах и полу
+    fn poops(&mut self, s: &Session) {
+        // Первый миг она ещё у самых глаз бросившего
+        for l in s.fx.poops.iter().filter(|l| l.t > 0.04) {
+            let light = self.lit(s, l.at);
+            let Look::Lump(mesh, picture) = self.look(Item::of("poop")) else { return };
+            let turn = DQuat::from_euler(EulerRot::YXZ, l.speed.x.atan2(l.speed.z), l.t * 9.0, 0.3);
+            let place = DAffine3::from_scale_rotation_translation(DVec3::splat(FLYING), turn, at(l.at))
+                * DAffine3::from_translation(DVec3::Y * -poop::HIGH / 2.0);
+            self.put(mesh, picture, place, Dress { light, cut: 0.5, ..PLAIN });
+        }
+        let (mesh, _) = self.models.shadow;
+        for splat in &s.fx.splats {
+            if at(splat.at).distance_squared(self.eye) > SPLAT_RANGE * SPLAT_RANGE {
+                continue;
+            }
+            let alpha = splat.alpha();
+            for p in patches(&s.world, splat, splat.half()) {
+                let light = self.lit(s, p.mid).map(|c| c * SIDES[p.face]);
+                self.put(mesh, self.models.splat, p.place, Dress { paint: Paint::Decal, light, alpha, uv: p.uv, ..PLAIN });
+            }
+        }
+    }
+
     /// Мягкая тень вещи на каждой клетке пола под ней: на уступе она обрывается
     fn shadow(&mut self, s: &Session, d: &Lying, left: &mut usize) {
         let p = at(d.at);
@@ -311,7 +372,7 @@ impl Props {
         for x in floor(p.x - r)..=floor(p.x + r) {
             for z in floor(p.z - r)..=floor(p.z + r) {
                 let (below, above) = (s.world.get(x, h - 1, z) as usize, s.world.get(x, h, z) as usize);
-                let bare = t.opaque[below] == 0 || t.low[below] != 0.0;
+                let bare = !full(below as u16) || t.low[below] != 0.0;
                 if bare || t.opaque[above] != 0 || t.liquid[above] != 0 || alpha <= 0.0 || *left == 0 {
                     continue;
                 }

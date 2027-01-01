@@ -1,7 +1,7 @@
 //! Глазами врагов: что видно, где светло, где можно стоять, как пройти.
 
 use dreamland_core::blocks::shapes::{Aabb, Blocks, intersects, model_hit};
-use dreamland_core::blocks::{CACTUS, CAMPFIRE_LIT, Id, tables};
+use dreamland_core::blocks::{CACTUS, CAMPFIRE_LIT, ICE, Id, tables};
 use dreamland_core::config::{HEIGHT, LIGHT_CAMPFIRE, WORLD_LIMIT};
 use dreamland_core::hash::{FastMap, FastSet};
 use dreamland_core::math::{Point, floor, hypot2, round, sign};
@@ -47,7 +47,7 @@ pub fn visible(w: &(impl Blocks + ?Sized), a: Point, b: Point, ha: f64, hb: f64)
 /// Сколько света съедает блок
 fn dims(id: Id) -> i32 {
     let t = tables();
-    if t.leaf_kind[id as usize] != 0 { 2 } else { i32::from(t.liquid[id as usize]) }
+    if t.leaf_kind[id as usize] != 0 { 2 } else { i32::from(t.liquid[id as usize] != 0 || id == ICE) }
 }
 
 /// Свет неба прямо сверху: 14 — под открытым небом

@@ -29,7 +29,7 @@ pub fn block_brightness(level: f64) -> f64 {
     if level > 0.0 { pow(level.min(LIGHT_MAX) / LIGHT_MAX, 1.6) } else { 0.0 }
 }
 
-/// Чем светит предмет: блок (факел, кристалл) или лава из ведра
+/// Чем светит предмет: блок (факел, костёр) или лава из ведра
 fn glow_block(item: Item) -> Id {
     if item.name() == "lava_bucket" { LAVA } else { item.block().unwrap_or(0) }
 }
@@ -161,7 +161,7 @@ impl HandLight {
         self.glow.update(dt, item, Point::new(eye.x, eye.y - HAND, eye.z));
         let cell = [floor(eye.x), floor(eye.y), floor(eye.z)];
         let k = 1.0 - exp(-dt * RATE);
-        // Рука — у границы двух клеток, где стоит игрок: кристалл или магма на полу ярче освещают нижнюю
+        // Рука — у границы двух клеток, где стоит игрок: факел или магма на полу ярче освещают нижнюю
         let block = |c: [i32; 3]| f64::from(w.block_light(c[0], c[1], c[2]));
         let low = [cell[0], cell[1] - 1, cell[2]];
         let near = if block(low) > block(cell) { low } else { cell };

@@ -48,7 +48,8 @@ struct Frame {
     finish: f32,                // итоговая обработка: 0 — низкая графика
     bloom: f32,
     flutter: f32,               // качаются ли листья и пламя: в карте тени — нет
-    spare: vec2<f32>,
+    lava: f32,                  // камера в лаве
+    swim: f32,                  // картинка плывёт: 0 — нет, 1 — вовсю
 }
 @group(0) @binding(0) var<uniform> frame: Frame;
 
@@ -133,9 +134,19 @@ fn aerial(color: vec3<f32>, dist: f32, share: f32) -> vec3<f32> {
     return mix(color, air, scatter(dist) * share);
 }
 
+/// Лава вокруг глаза: раскалённые красные и оранжевые пятна медленно переливаются
+fn lava_glow(d: vec3<f32>) -> vec3<f32> {
+    let t = frame.time * 0.32;
+    let p = d * 2.6;
+    let bend = sin(p.zxy * 1.7 + vec3(t, -t * 0.8, t * 1.2));
+    let n = 0.5 + 0.25 * sin(p.x * 2.1 + bend.y * 1.6 + t) + 0.25 * sin(p.y * 2.7 - p.z * 1.9 + bend.x * 1.8 - t * 1.4);
+    return mix(vec3(0.6, 0.04, 0.003), vec3(0.95, 0.165, 0.012), smoothstep(0.0, 1.0, n));
+}
+
 /// Туман цвета неба, в низинах — ещё и утренний: цвет и сколько его. at — от глаза
 fn fog(at: vec3<f32>, dist: f32) -> vec4<f32> {
     let far = smoothstep(frame.fog_near, frame.fog_far, dist);
+    if frame.lava > 0.0 { return vec4(lava_glow(at / max(dist, 1e-4)), far); }
     let low = frame.low_fog * (1.0 - smoothstep(frame.low_y - 4.0, frame.low_y + 6.0, at.y + frame.eye.y)) * (1.0 - exp(-dist * 0.015));
     let amount = max(far, low * (1.0 - frame.under));
     if amount <= 0.0 { return vec4(0.0); }

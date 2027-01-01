@@ -23,6 +23,8 @@ const EASE: f64 = 0.02;
 pub enum Cmd {
     /// Имя, громкость и сторона −1…1
     Play(&'static str, f64, f64),
+    /// То же и во сколько раз быстрее записи: медленнее — ниже
+    Rated(&'static str, f64, f64, f64),
     /// Звук самого меню: слышен и на паузе, пещера его не меняет
     Menu(&'static str, f64),
     /// Меч крутится столько секунд
@@ -274,11 +276,12 @@ impl Mixer {
 
     fn obey(&mut self, cmd: Cmd) {
         match cmd {
-            Cmd::Play(name, gain, side) => self.play(name, gain, side),
+            Cmd::Play(name, gain, side) => self.play(name, gain, side, 1.0),
+            Cmd::Rated(name, gain, side, rate) => self.play(name, gain, side, rate),
             Cmd::Menu(name, gain) => {
                 let (hush, cave) = (std::mem::take(&mut self.hush), std::mem::take(&mut self.cave));
                 let before = self.voices.len();
-                self.play(name, gain, 0.0);
+                self.play(name, gain, 0.0, 1.0);
                 self.voices[before..].iter_mut().for_each(|v| v.menu = true);
                 (self.hush, self.cave) = (hush, cave);
             }
@@ -317,7 +320,7 @@ impl Mixer {
         Some((at, at + long * k, rate * (0.98 + 0.04 * (self.dice)())))
     }
 
-    fn play(&mut self, name: &'static str, mut gain: f64, side: f64) {
+    fn play(&mut self, name: &'static str, mut gain: f64, side: f64, rate: f64) {
         let quiet = self.bank.is_none() || self.hush || gain <= 0.01 || self.volume <= 0.0;
         if quiet || self.sounding() >= VOICES || palette::takes(name).is_none() {
             return;
@@ -338,7 +341,7 @@ impl Mixer {
         let gain = gain * (0.91 + 0.09 * (self.dice)());
         let solid = ["step:", "hit:", "break:", "place:", "land", "dusk_", "rustle_", "crag_", "skeleton_"];
         let echo = (self.cave > 0.05 && starts(&solid)).then(|| Box::new(Echo::new(f64::from(self.rate), self.cave, self.room)));
-        let Some((at, end, rate)) = self.take(name, 1.0) else { return };
+        let Some((at, end, rate)) = self.take(name, rate) else { return };
         let side = if side == 0.0 {
             Side::Middle
         } else {

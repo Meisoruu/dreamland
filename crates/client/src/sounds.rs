@@ -21,7 +21,7 @@ pub fn material(id: Id) -> Option<&'static str> {
     let known = match name {
         "clay" | "rooted_dirt" | "podzol" | "mud" | "clay_red" | "clay_orange" | "clay_pale" => "dirt",
         "snowy_grass" | "snow" => "wool",
-        "ice" | "amethyst" | "crystal" => "glass",
+        "ice" => "glass",
         "dry_grass" | "bog_grass" => "grass",
         "red_sand" => "sand",
         "birch_leaves" | "spruce_leaves" | "snowy_leaves" | "acacia_leaves" | "willow_leaves" => "leaves",
@@ -43,7 +43,7 @@ pub fn material(id: Id) -> Option<&'static str> {
     if let Some(h) = &t.home[i] {
         return Some(if h.item.starts_with("stone") {
             "stone"
-        } else if h.item == "bed" {
+        } else if h.rug || h.item == "bed" {
             "wool"
         } else {
             "wood"
@@ -191,7 +191,30 @@ pub fn known(name: &str) -> Option<&'static str> {
 
 /// Голос врага; не у всякого события он есть
 pub fn foe(kind: Kind, event: &str) -> Option<&'static str> {
+    if kind == Kind::Bear {
+        let (_, name) = BEAR.iter().find(|b| b.0 == event)?;
+        return Some(name);
+    }
     BANK.iter().copied().find(|n| n.strip_prefix(kind.key()).and_then(|n| n.strip_prefix('_')) == Some(event))
+}
+
+/// Своих записей у медведя нет: чужие, но ниже и медленнее
+const BEAR: [(&str, &str); 6] = [
+    ("idle", "rustle_idle"),
+    ("roar", "rustle_ready"),
+    ("step", "dusk_step"),
+    ("ready", "swing"),
+    ("strike", "rustle_strike"),
+    ("death", "rustle_land"),
+];
+
+/// Во сколько раз быстрее записи звучит голос врага
+pub fn foe_rate(kind: Kind, event: &str) -> f64 {
+    match (kind, event) {
+        (Kind::Bear, "roar") => 0.53,
+        (Kind::Bear, _) => 0.78,
+        _ => 1.0,
+    }
 }
 
 macro_rules! by_material {

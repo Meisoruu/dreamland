@@ -35,6 +35,9 @@ fn messages_match() {
         if text.contains("\"land\":3,") && was["land"] == 1 {
             was["land"] = json!(3);
         }
+        if text.contains("\"land\":4,") && was["land"] == 1 {
+            was["land"] = json!(4);
+        }
         // Приёмов Камнеспина — тоже: в её сообщениях их нет
         if was["type"] == "enemies" {
             was["moves"] = json!([]);
@@ -106,6 +109,8 @@ fn poop_goes_there_and_back() {
     for m in [
         FromServer::Poop { at, speed: Point::new(0.5, 15.0, -1.0) },
         FromServer::Splat { at, face: 5 },
+        FromServer::Snowball { at, speed: Point::new(0.5, 15.0, -1.0) },
+        FromServer::SnowHit(at),
         FromServer::PoopHit { id: 7, head: true, at },
     ] {
         assert_eq!(FromServer::parse(&written(&m)), Some(m));

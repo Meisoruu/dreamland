@@ -337,6 +337,7 @@ fn build() -> List {
     // Не еда: сытости нет
     let good = Some(Good { food: 0, saturation: 0, color: "#6e4031" });
     items.push(Info { good, ..Info::new("poop", "Какашка", STACK) });
+    items.push(Info::new("snowball", "Снежок", STACK));
     let by_name = items.iter().enumerate().map(|(i, info)| (info.id.clone(), Item(i as u16))).collect();
     List { items, by_name }
 }
@@ -347,6 +348,7 @@ pub fn name_of(id: Id) -> &'static str {
     let id = logs::upright(id).unwrap_or(id);
     match t.home.get(id as usize) {
         Some(Some(h)) => h.item,
+        _ if land::snow_depth(id).is_some() => "snow",
         _ if roots::is_roots(id) => "roots",
         _ => t.blocks.get(id as usize).map_or("", |b| &b.name),
     }
@@ -508,6 +510,12 @@ pub fn drops(id: Id, item: Option<Item>, random: &mut Mulberry32) -> Vec<Stack> 
     }
     let Some(d) = DIGGING.get(id as usize).filter(|d| d.hard.is_some()) else { return Vec::new() };
     let right = right_tool(id, item);
+    if land::snow_depth(id).is_some() {
+        return if right { one("snowball") } else { Vec::new() };
+    }
+    if id == crate::blocks::SNOW && right {
+        return vec![Stack::of("snowball", 8)];
+    }
     if d.needs && !right {
         return Vec::new();
     }

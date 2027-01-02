@@ -74,6 +74,14 @@ impl Session {
                     self.smear = Some(0.0);
                 }
             }
+            FromServer::Snowball { at, speed } => {
+                self.fx.snowball(at, speed);
+                self.hear(Some("toss"), 0.6, at);
+            }
+            FromServer::SnowHit(at) => {
+                self.fx.powder(at, &mut self.random);
+                self.hear(Some("step:snow"), 1.0, at);
+            }
             FromServer::Season { n, on, weather } => {
                 (self.season.food, self.season.on, self.season.weather) = (n, on, weather);
             }

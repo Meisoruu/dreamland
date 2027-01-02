@@ -38,7 +38,10 @@ fn crc32(data: &[u8]) -> u32 {
 
 /// Чего в прежней игре нет: алмазы, саженцы, шкура медведя и ковёр, какашка
 fn known(id: &str) -> bool {
-    !id.starts_with("diamond") && !id.ends_with("_sapling") && !id.starts_with("bear_") && id != "poop"
+    !id.starts_with("diamond")
+        && !id.ends_with("_sapling")
+        && !id.starts_with("bear_")
+        && !matches!(id, "poop" | "snowball" | "snow_block")
 }
 
 #[test]
@@ -173,7 +176,11 @@ fn digging_matches() {
                 .map(|s| (s.item.name(), s.n))
                 .filter(|s| !s.0.ends_with("_sapling")) // саженцев прежняя игра не знала
                 .collect();
-            assert_eq!(json!(out), cell[2], "{what}");
+            if id == dreamland_core::blocks::SNOW && right_tool(id, tool) {
+                assert_eq!(out, [("snowball", 8)]);
+            } else {
+                assert_eq!(json!(out), cell[2], "{what}");
+            }
         }
         assert_eq!(json!(Item::of_block(id).map(Item::name)), want["ofBlock"][id as usize], "{}", items::name_of(id));
     }
@@ -485,4 +492,33 @@ fn bottle_opens_before_drinking() {
     }
     assert!((t - 1.7).abs() < 0.03, "{t}");
     assert!(gulps.len() == 3 && gulps[0] > 0.69, "{gulps:?}");
+}
+
+/// Блок снега: лопатой — восемь снежков, на верстаке из них — снова блок
+#[test]
+fn snow_block_goes_there_and_back() {
+    let mut inv = Inventory::default();
+    for s in drops(dreamland_core::blocks::SNOW, Some(Item::of("wood_shovel")), &mut Mulberry32::new(1)) {
+        inv.add(s);
+    }
+    assert!(stations::craft(&mut inv, Station::Workbench, "snow_block", false));
+    assert!(!stations::can_craft(&inv, Station::Workbench, "snow_block", false), "снежки потрачены");
+    let left: Vec<_> = inv.slots.iter().flatten().copied().collect();
+    assert_eq!(left, [Stack::of("snow", 1)]);
+}
+
+#[test]
+fn snow_layers_need_a_shovel_for_snowballs() {
+    use dreamland_core::blocks::{
+        land::{FIRST_LAYER, LAYERS},
+        tables,
+    };
+    let mut rng = Mulberry32::new(1);
+    for n in 1..=LAYERS {
+        let id = FIRST_LAYER + n - 1;
+        assert_eq!(tables().models[id as usize][0].bounds[4], f64::from(n * 2));
+        assert!(drops(id, None, &mut rng).is_empty());
+        assert!(drops(id, Some(Item::of("stone_pickaxe")), &mut rng).is_empty());
+        assert_eq!(drops(id, Some(Item::of("wood_shovel")), &mut rng), [Stack::of("snowball", 1)]);
+    }
 }

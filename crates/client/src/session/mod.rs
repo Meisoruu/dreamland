@@ -324,6 +324,9 @@ pub struct Session {
     /// Надпись над панелью и когда появилась
     pub notice: Option<(String, f64)>,
     pub holding: Option<Hold>,
+    /// Сколько секунд целится сидя и чем: сменил вещь или встал — сначала
+    pub aiming: f64,
+    aim_key: Option<(Item, usize)>,
     /// Вода, к которой тянется бутылка
     dip: Option<Target>,
     pub hand_light: HandLight,
@@ -460,6 +463,8 @@ impl Session {
             nod: 0.0,
             notice: None,
             holding: None,
+            aiming: 0.0,
+            aim_key: None,
             dip: None,
             hand_light: HandLight::default(),
             glows: Vec::new(),
@@ -677,6 +682,7 @@ impl Session {
         let c = self.camera.at;
         self.weather(dt, ctx.settings);
         self.cave.update(dt, &self.world, c, &mut self.random, &mut self.cues);
+        self.take_aim(dt);
         self.light_up();
         self.update_glows(dt);
         self.drops.update(dt);

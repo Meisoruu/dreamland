@@ -51,6 +51,7 @@ fn build(who: &Local) -> [i32; 3] {
     let at = [pos.x.floor() as i32 + 1, pos.y.floor() as i32 + 3, pos.z.floor() as i32];
     who.send(FromClient::Chunks(vec![[at[0] >> 4, at[2] >> 4]]));
     wait(who, |m| matches!(m, FromServer::Chunk { .. }).then_some(()));
+    put(who, at, AIR); // мир случайный: там бывает листва, а в занятую клетку камень не ставится
     put(who, at, STONE);
     wait(who, |m| matches!(m, FromServer::Block(cell, STONE) if cell == at).then_some(()));
     at
@@ -141,12 +142,12 @@ fn network() {
 
 #[test]
 fn replies() {
-    let good = r#"{"game":"dreamland","id":"0123456789abcdef","v":35,"version":"1.2.3","max":16,"name":" Мой  мир ","port":25565,"players":3}"#;
+    let good = r#"{"game":"dreamland","id":"0123456789abcdef","v":36,"version":"1.2.3","max":16,"name":" Мой  мир ","port":25565,"players":3}"#;
     let ip = "192.168.1.7".parse().unwrap();
     let game = lan::parse_reply(good.as_bytes(), ip).unwrap();
     assert_eq!((game.name.as_str(), game.port, game.players, game.max, game.same), ("Мой мир", 25565, 3, 16, true));
     let change = |a: &str, b: &str| lan::parse_reply(good.replace(a, b).as_bytes(), ip);
-    assert!(!change(":35", ":34").unwrap().same);
+    assert!(!change(":36", ":35").unwrap().same);
     assert_eq!(change(" Мой  мир ", " ").unwrap().name, "Мир");
     assert_eq!(change("\"players\":3", "\"players\":-3").unwrap().players, 0);
     for (a, b) in [

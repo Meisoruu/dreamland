@@ -21,6 +21,7 @@ pub fn material(id: Id) -> Option<&'static str> {
     let known = match name {
         "clay" | "rooted_dirt" | "podzol" | "mud" | "clay_red" | "clay_orange" | "clay_pale" => "dirt",
         "snowy_grass" | "snow" => "wool",
+        _ if dreamland_core::blocks::land::snow_depth(id).is_some() => "wool",
         "ice" => "glass",
         "dry_grass" | "bog_grass" => "grass",
         "red_sand" => "sand",
@@ -235,7 +236,11 @@ by_material!(hit: "hit", tread: "step", place: "place", shatter: "break");
 
 /// Шаг: у снега свой хруст, остальные звуки у него как у шерсти
 pub fn step(id: Id) -> Option<&'static str> {
-    if matches!(id, SNOW | SNOWY_GRASS) { Some("step:snow") } else { tread(id) }
+    if matches!(id, SNOW | SNOWY_GRASS) || dreamland_core::blocks::land::snow_depth(id).is_some() {
+        Some("step:snow")
+    } else {
+        tread(id)
+    }
 }
 
 /// Сломали блок

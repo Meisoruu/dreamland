@@ -21,7 +21,8 @@ fn square() -> impl Iterator<Item = (i32, i32)> {
 /// Изменится отпечаток — изменятся все созданные миры: так можно только до выпуска
 #[test]
 fn prints() {
-    let prints = [20, 1234, 777, 2147480001].map(|seed| print(&Generator::new(seed, Features::NEW), square()));
+    let prints =
+        [20, 1234, 777, 2147480001].map(|seed| print(&Generator::new(seed, Features { land: 3, ..Features::NEW }), square()));
     assert_eq!(prints, ["217854ce98ae", "13db0e0187e9", "6797371925e3", "04de2720d0ec"]);
 }
 
@@ -75,5 +76,44 @@ fn columns_match_chunks() {
                 assert!(!b::is_water(id) || y <= g.sea);
             }
         }
+    }
+}
+
+#[test]
+fn snow_starts_thin_on_open_ground() {
+    use b::land::{FIRST_LAYER, snow_depth, supports_snow};
+    use dreamland_core::world::biomes::{BIOMES, SNOW, SNOW_FOREST, SNOW_HILLS};
+    let g = Generator::new(20, Rules::NEW);
+    for biome in [SNOW, SNOW_FOREST, SNOW_HILLS] {
+        let (bx, _, bz) = g.locate_biome(biome, 0, 0, 6000).unwrap();
+        let mut covered = 0;
+        for cx in (bx >> 4)..=(bx >> 4) + 1 {
+            let cz = bz >> 4;
+            let c = g.generate_chunk(cx, cz);
+            for (x, z) in (0..256).map(|i| (i & 15, i >> 4)) {
+                let col = g.column(cx * 16 + x, cz * 16 + z);
+                let cold = BIOMES[col.biome as usize].cold;
+                let mut open = true;
+                for y in (1..=c.max_y).rev() {
+                    let i = block_index(x, y, z);
+                    let id = c.data[i];
+                    if id == b::AIR {
+                        continue;
+                    }
+                    if snow_depth(id).is_some() {
+                        assert!(cold && open && id == FIRST_LAYER && supports_snow(c.data[i - 256]));
+                        covered += 1;
+                    } else if cold {
+                        assert_ne!(id, b::SNOW);
+                        assert!(!open || !supports_snow(id) || y == 123);
+                        if matches!(id, b::GRASS | b::SNOWY_GRASS) {
+                            assert_eq!(id == b::SNOWY_GRASS, c.data.get(i + 256) == Some(&FIRST_LAYER));
+                        }
+                    }
+                    open = false;
+                }
+            }
+        }
+        assert!(covered > 0);
     }
 }

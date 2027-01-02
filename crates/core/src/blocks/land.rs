@@ -95,6 +95,41 @@ fn picture(b: &Builder, bounds: [i32; 6], tile: &str) -> ModelBox {
     ModelBox { bounds: bounds.map(f64::from), tiles: [b.tile(tile); 6], motion: 0, farm_uv: true, block_uv: None }
 }
 
+/// От одной восьмой до половины блока — на сугроб можно шагнуть без прыжка.
+pub const FIRST_LAYER: super::Id = super::BEAR_RUG_3_3 + 1;
+pub const LAYERS: u16 = 4;
+/// Предел осадков, независимо от числа поддерживаемых моделей и полного блока.
+pub const MAX_NATURAL_LAYERS: u16 = 4;
+const _: () = assert!(MAX_NATURAL_LAYERS > 0 && MAX_NATURAL_LAYERS <= LAYERS);
+
+pub fn supports_snow(id: super::Id) -> bool {
+    super::full(id) || super::tables().leaf_kind[id as usize] != 0
+}
+
+pub fn turf_under(id: super::Id, above: super::Id) -> super::Id {
+    if !matches!(id, super::GRASS | super::SNOWY_GRASS) {
+        return id;
+    }
+    if above == super::SNOW || snow_depth(above).is_some() { super::SNOWY_GRASS } else { super::GRASS }
+}
+
+/// Установка сверху заменяет снег. При боковом клике проверяется соседняя клетка.
+pub fn replaces_snow(block: super::Id, target: super::Id) -> bool {
+    snow_depth(target).is_some() && supports_snow(block)
+}
+
+pub fn snow_depth(id: super::Id) -> Option<u16> {
+    (FIRST_LAYER..FIRST_LAYER + LAYERS).contains(&id).then(|| id - FIRST_LAYER + 1)
+}
+
+pub(super) fn install_snow(b: &mut Builder) {
+    for depth in 1..=LAYERS {
+        let id = b.def(format!("snow_layer_{depth}"), "Слой снега", Kind::Cutout, ["snow"; 3]);
+        debug_assert_eq!(snow_depth(id), Some(depth));
+        b.models[id as usize] = vec![picture(b, [0, 0, 0, 16, 2 * i32::from(depth), 16], "snow")];
+    }
+}
+
 pub(super) fn install(b: &mut Builder) {
     for g in GROUNDS {
         b.def(g.name, g.title, if g.leaf || g.clear { Kind::Cutout } else { Kind::Solid }, g.tiles);

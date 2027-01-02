@@ -526,10 +526,21 @@ fn old_worlds_get_diamonds_in_untouched_places() {
 fn new_world_is_safe_for_the_previous_version() {
     let w = world(
         "rich",
-        &json!({ "seed": 20, "land": 2, "terrain": { "v": 1 }, "trees": 2, "caves": 3, "rich": true, "flora": true }),
+        &json!({ "seed": 20, "land": 2, "terrain": { "v": 2 }, "trees": 2, "caves": 3, "rich": true, "flora": true }),
     );
     assert_eq!(w.generator.features, Features::NEW);
     let level = w.level_json();
-    assert_eq!((&level["land"], &level["terrain"]), (&json!(2), &json!({ "v": 1 })));
+    assert_eq!((&level["land"], &level["terrain"]), (&json!(2), &json!({ "v": 2 })));
     assert_eq!((&level["caves"], &level["rich"], &level["opened"]), (&json!(3), &json!(true), &Value::Null));
+}
+
+/// Миры 2.3.0–2.7.1 остаются на своей земле: снежный покров при создании — только у новых
+#[test]
+fn released_worlds_keep_their_land() {
+    let w = world(
+        "released",
+        &json!({ "seed": 20, "land": 2, "terrain": { "v": 1 }, "trees": 2, "caves": 3, "rich": true, "flora": true }),
+    );
+    assert_eq!(w.generator.features, Features { land: 3, ..Features::NEW });
+    assert_eq!(w.level_json()["terrain"], json!({ "v": 1 }));
 }

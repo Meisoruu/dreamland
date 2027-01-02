@@ -70,7 +70,7 @@ impl Season {
         self.clear += (f64::from(u8::from(self.weather == 0)) - self.clear) * k;
         self.cloud += (CLOUD[i] - self.cloud) * k;
         self.rain += (RAIN[i] - self.rain) * k;
-        self.frost += (f64::from(u8::from(cold)) - self.frost) * k;
+        self.frost = if cold { 1.0 } else { 0.0 };
     }
 
     /// Облачность с погодой

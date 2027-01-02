@@ -823,20 +823,36 @@ fn throws_poop() {
     r.tap("Digit1");
     r.until(5.0, "какашка в руке", |s| s.held() == Some(Item::of("poop")) && s.pending.is_empty());
 
-    // Присел — не бросает, но и не жуёт: это не еда
+    // Стоя линии нет; присел — целится и копит силу, но не жуёт и сам не бросает
+    let spot = free_spot(&mut r);
+    r.look(on_top(spot));
+    r.wait(0.3);
+    assert_eq!(r.s.aiming, 0.0);
     r.down("ShiftLeft");
     r.until(2.0, "присел", |s| s.player.crouch);
-    r.down("Mouse2");
+    let mut was = 0.0;
     for _ in 0..40 {
         r.tick();
         assert_eq!((r.s.season.eating(), r.s.fx.poops.len()), (None, 0));
+        assert!(r.s.aiming >= was);
+        was = r.s.aiming;
     }
-    r.up("Mouse2");
+    r.wait(2.0);
+    assert_eq!(r.s.aiming, dreamland_core::throwing::CHARGE, "дальше предела не копится");
+    r.look(on_top(spot));
+    r.tick();
+    // Последней рисуется метка: туда и должна попасть
+    let goal = r.s.fx.specks.last().unwrap().at;
+    r.tap("Mouse2");
+    r.until(5.0, "след там, где была метка", |s| !s.fx.splats.is_empty());
+    let hit = r.s.fx.splats[0].at;
+    assert!(hit.distance(Point::new(goal[0], goal[1], goal[2])) < 0.15, "метка {goal:?}, а попала в {hit:?}");
+    assert!(r.s.aiming < dreamland_core::throwing::CHARGE, "после броска сила копится заново");
     r.up("ShiftLeft");
-    r.wait(0.2);
+    r.until(2.0, "встал", |s| !s.player.crouch && s.aiming == 0.0);
+    r.s.fx.splats.clear();
 
     // В твёрдую землю: рядом река, а на воде следа нет
-    let spot = free_spot(&mut r);
     r.look(on_top(spot));
     r.wait(0.3);
     r.tap("Mouse2");
@@ -867,5 +883,75 @@ fn throws_poop() {
     }
     drop(r);
     server.stop();
+    drop(fs::remove_dir_all(root));
+}
+
+/// Снежок летит с кнопки мыши, рассыпается и экран не пачкает
+#[test]
+fn throws_snowball() {
+    let root = folder("snowball");
+    let server = Server::start(Host::new(world(&root, true), Options { local: true, ..Options::default() })).unwrap();
+    let mut r = Robot::enter(Link::local(server.connect(), "Робот"), false);
+    r.s.bag_act(Action::CreativeSet(0, Item::of("snowball")));
+    r.tap("Digit1");
+    r.until(5.0, "снежок в руке", |s| s.held() == Some(Item::of("snowball")) && s.pending.is_empty());
+    r.s.player.pitch = 0.6;
+    r.wait(0.3);
+    r.tap("Mouse2");
+    r.until(2.0, "полетел", |s| s.fx.snowballs() == 1);
+    r.until(8.0, "долетел", |s| s.fx.snowballs() == 0);
+    assert!(r.s.smear.is_none() && r.s.fx.splats.is_empty() && r.s.fx.poops.is_empty());
+    drop(r);
+    server.stop();
+    drop(fs::remove_dir_all(root));
+}
+
+/// Луч сверху и боковая грань уже поставленного блока: оба раза заменяется покров.
+#[test]
+fn snow_placement_with_mouse_survives_reload() {
+    use dreamland_core::blocks::{GRASS, PLANKS, SNOWY_GRASS, land::FIRST_LAYER, shapes::World};
+    use dreamland_server::store::WorldStore;
+    let root = folder("snow-place");
+    let dir = world(&root, false);
+    let file = dir.join("level.json");
+    let mut data: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    data["players"]["Робот"] = serde_json::json!({"x":15.5,"y":120,"z":3.5,"inv":{"s":[["planks",4]]}});
+    fs::write(&file, data.to_string()).unwrap();
+    let mut w = WorldStore::open(&dir, None).unwrap();
+    for z in 0..=3 {
+        w.set(15, 119, z, if z <= 1 { SNOWY_GRASS } else { GRASS });
+        w.set(
+            15,
+            120,
+            z,
+            match z {
+                0 => FIRST_LAYER + 3,
+                1 => FIRST_LAYER,
+                _ => AIR,
+            },
+        );
+    }
+    w.save_now();
+    drop(w);
+    let server = Server::start(Host::new(dir.clone(), Options { local: true, ..Options::default() })).unwrap();
+    let mut r = Robot::enter(Link::local(server.connect(), "Робот"), false);
+    r.tap("Digit1");
+    for (z, at, normal) in [(0, Point::new(15.5, 120.5, 0.5), [0, 1, 0]), (1, Point::new(15.5, 120.8, 1.0), [0, 0, 1])] {
+        r.look(at);
+        r.wait(0.35);
+        let hit = r.s.target.unwrap();
+        assert_eq!((hit.cell(), hit.normal), ([15, 120, 0], normal));
+        r.tap("Mouse2");
+        r.until(5.0, "поставлен блок", |s| s.unsure.is_empty() && s.world.get(15, 120, z) == PLANKS);
+        assert_eq!(r.s.world.get(15, 119, z), GRASS);
+        assert_eq!(r.s.world.get(15, 121, z), AIR);
+    }
+    drop(r);
+    server.stop();
+    let w = WorldStore::open(&dir, None).unwrap();
+    for z in 0..=1 {
+        assert_eq!((w.get(15, 119, z), w.get(15, 120, z), w.get(15, 121, z)), (GRASS, PLANKS, AIR));
+    }
+    drop(w);
     drop(fs::remove_dir_all(root));
 }

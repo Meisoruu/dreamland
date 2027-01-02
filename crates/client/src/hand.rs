@@ -29,6 +29,10 @@ const TOSS_CANCEL: f64 = 0.12;
 const DIG_HOLD: f64 = 0.45;
 /// Место левой ладони на черенке лопаты
 const LEFT_HAND: f64 = 0.27;
+/// Бросок: вещь ушла из руки, потом снизу поднимается следующая
+const THROW_SECONDS: f64 = 0.5;
+const RELEASE: f64 = 0.2;
+const NEXT: f64 = 0.62;
 /// Подъём на уступ: предмет убирается и возвращается, ладони ложатся на край и отпускают его
 const STOW_IN: f64 = 0.07;
 const STOW_OUT: f64 = 0.24;
@@ -420,6 +424,19 @@ impl Pose {
         self.left = Some(Arm::stretched(fist, (DVec3::new(-0.95, -0.55, 0.55) - fist).normalize()));
     }
 
+    /// Бросок: рука отводится назад за плечо, выбрасывается вперёд и снизу приносит следующую вещь
+    fn throw(&mut self, t: f64, from: f64, cock: f64) {
+        let (mut back, mut hit, mut low) = (cock, 0.0, 0.0);
+        if t < 1.0 {
+            back = back.max(from * (1.0 - smooth(0.0, 0.18, t))).max(0.5 * smooth(0.0, 0.07, t) * (1.0 - smooth(0.07, 0.2, t)));
+            hit = smooth(0.06, 0.28, t) * (1.0 - smooth(0.34, 0.6, t));
+            low = smooth(0.4, NEXT, t) * (1.0 - smooth(NEXT, 1.0, t));
+        }
+        self.grip += DVec3::new(0.1 * back - 0.3 * hit, 0.13 * back + 0.12 * hit - 0.95 * low, 0.16 * back - 0.4 * hit);
+        self.roll += 0.4 * hit - 0.25 * back;
+        self.right = Arm::right(hit, 0.0, 0.0);
+    }
+
     /// Ладонь двигает руку, а топор летит отдельно и крутится вокруг своей тяжёлой головы
     fn toss(&mut self, rest: DQuat, t: f64, hold: f64) {
         let (pose, k) = (toss::pose(t), hold.max(0.0));
@@ -463,6 +480,13 @@ pub struct Hand {
     pub noises: Vec<Noise>,
     /// Бутылка и еда
     pub table: Table,
+    /// Целится: рука отведена, 0…1; ставит игра
+    pub aim: f64,
+    cock: f64,
+    /// Бросок: 1 — закончен; что бросили и как далеко была отведена рука
+    throw: f64,
+    thrown: Option<Item>,
+    from: f64,
 }
 
 /// Рука на пути из `a` в `b`
@@ -496,7 +520,17 @@ impl Hand {
             random: Mulberry32::new(seed),
             noises: Vec::new(),
             table: Table::default(),
+            aim: 0.0,
+            cock: 0.0,
+            throw: 1.0,
+            thrown: None,
+            from: 0.0,
         }
+    }
+
+    /// Бросил яйцо, какашку или снежок
+    pub fn toss_away(&mut self, item: Option<Item>) {
+        (self.throw, self.thrown, self.from, self.cock) = (0.0, item, self.cock, 0.0);
     }
 
     fn kind(&self) -> &'static str {
@@ -563,6 +597,12 @@ impl Hand {
     /// `hidden` — вид снаружи: руки не видно, поэтому без трюков со звуком
     pub fn update(&mut self, dt: f64, item: Option<Item>, slot: usize, hidden: bool) {
         self.shown = self.gesture.update(dt, item);
+        self.throw = (self.throw + dt / THROW_SECONDS).min(1.0);
+        if slot != self.slot {
+            self.throw = 1.0;
+        }
+        let aim = if self.throw < NEXT { 0.0 } else { self.aim };
+        self.cock += (aim - self.cock) * (1.0 - (-dt * 12.0).exp());
         self.reach_ledge(dt);
         let recover = (-dt * 19.0).exp();
         self.wind *= recover;
@@ -654,7 +694,12 @@ impl Hand {
 
     /// Где что рисовать. `aspect` — ширина кадра к высоте
     pub fn shot(&self, aspect: f64) -> Shot {
-        let item = self.shown;
+        let throwing = self.throw < 1.0;
+        let item = match self.throw {
+            ..RELEASE => self.thrown,
+            ..NEXT => None,
+            _ => self.shown,
+        };
         let name = item.map_or("", Item::name);
         let simple = !has_model(name);
         let (scale, rest) = if simple { (1.0, DQuat::IDENTITY) } else { rest_pose(name) };
@@ -729,6 +774,9 @@ impl Hand {
             p.roll = 0.35 * reach - 0.18 * wind;
             p.right = Arm::right(reach, 0.0, 0.0);
         }
+        if throwing || self.cock > 0.001 {
+            p.throw(self.throw, self.from, self.cock);
+        }
         if self.hold > 0.0 {
             return self.ledge(item);
         }
@@ -750,7 +798,10 @@ impl Hand {
             bottle: None,
             bites: 0,
         };
-        if simple && self.table.item().is_some_and(|i| Some(i) == item || (is_flask(i) && item.is_some_and(is_flask))) {
+        if simple
+            && !throwing
+            && self.table.item().is_some_and(|i| Some(i) == item || (is_flask(i) && item.is_some_and(is_flask)))
+        {
             let pose = self.table.pose(p.grip);
             let arm = |f: Fist| Arm::stretched(f.at, f.to).matrix();
             shot.right.translation -= DVec3::Y * pose.sunk;
@@ -776,6 +827,30 @@ impl Hand {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Бросок идёт без рывков, вещь уходит из руки и возвращается, только если она ещё есть
+    #[test]
+    fn the_throw_is_smooth() {
+        let ball = Some(Item::of("snowball"));
+        for (left, aim) in [(ball, 0.0), (None, 1.0)] {
+            let (mut hand, dt) = (Hand::new(1), 1.0 / 240.0);
+            hand.aim = aim;
+            (0..240).for_each(|_| hand.update(dt, ball, 0, false));
+            let mut was = hand.shot(1.6).right.translation;
+            (hand.aim, _) = (0.0, hand.toss_away(ball));
+            let (mut gone, mut far) = (false, 0.0_f64);
+            for _ in 0..240 {
+                hand.update(dt, left, 0, false);
+                let shot = hand.shot(1.6);
+                assert!(shot.right.translation.distance(was) < 0.09, "рывок: {}", shot.right.translation.distance(was));
+                far = far.min(shot.right.translation.z + 1.0);
+                gone |= shot.at.is_none();
+                was = shot.right.translation;
+            }
+            assert!(gone && far < -0.1, "{gone} {far}");
+            assert_eq!(hand.shot(1.6).item, left);
+        }
+    }
 
     /// Рука качается и стоя, и на ходу, но слабо и без рывков, даже когда игрок трогается и встаёт
     #[test]

@@ -1,5 +1,43 @@
 [
   {
+    "version": "2.8.0",
+    "en": [
+      "Snow now lies in layers. In new worlds the cold lands start under a thin cover, and during bad weather it slowly grows under the open sky, up to half a block. It grows in old worlds too, but their land stays as it was.",
+      "A shovel takes snow off layer by layer and gives snowballs; a full block of snow gives eight. Eight snowballs make a block of snow at the workbench.",
+      "Snowballs can be thrown. They fall apart on impact and do no damage.",
+      "Hold Shift with a snowball, an egg or a dropping in your hand to see where it will land. The longer you wait, the farther it flies, up to a limit.",
+      "Throwing now has its own hand movement.",
+      "Cold lands now get only snow: no rain, no thunder and no lightning.",
+      "Blocks are placed straight into a snow layer, and grass under snow turns white.",
+      "Sheep now leave droppings too, just like cows. Lambs and sleeping sheep do not.",
+      "Everyone in an online game needs 2.8.0: earlier versions cannot connect to it.",
+      "Once you have played a world in 2.8.0, do not open it in older versions: they do not know the new blocks."
+    ],
+    "ru": [
+      "Снег теперь лежит слоями. В новых мирах холодные края с самого начала под тонким покровом, а в непогоду он понемногу растёт под открытым небом, до половины блока. В старых мирах он тоже растёт, но сама земля остаётся прежней.",
+      "Лопата снимает снег по слою и даёт снежки, целый блок снега — восемь. Из восьми снежков на верстаке получается блок снега.",
+      "Снежки можно бросать. От удара они рассыпаются, урона нет.",
+      "Зажмите Shift со снежком, яйцом или какашкой в руке — увидите, куда они попадут. Чем дольше ждёте, тем дальше полетит, но не бесконечно.",
+      "У броска появилось своё движение руки.",
+      "В холодных краях теперь идёт только снег: без дождя, грома и молний.",
+      "Блоки ставятся прямо в слой снега, а трава под снегом белеет.",
+      "Овцы тоже оставляют какашки, как коровы. Ягнята и спящие овцы этого не делают.",
+      "Для игры по сети у всех должна быть 2.8.0: прежние версии к ней не подключаются.",
+      "Мир, в котором вы играли в 2.8.0, не открывайте в старых версиях: они не знают новых блоков."
+    ]
+  },
+  {
+    "version": "2.7.1",
+    "en": [
+      "Sheep now leave droppings too, just like cows: the first time within a minute of you coming near, then every few minutes. Lambs do not, and neither do sleeping sheep.",
+      "Versions 2.7.1 and 2.7.0 can play together online. Whether sheep do it depends on the version that hosts the world."
+    ],
+    "ru": [
+      "Овцы тоже оставляют какашки, как коровы: первый раз в течение минуты после того, как вы подойдёте, потом раз в несколько минут. Ягнята и спящие овцы этого не делают.",
+      "Версии 2.7.1 и 2.7.0 могут играть по сети вместе. Какают ли овцы, зависит от версии, в которой открыт мир."
+    ]
+  },
+  {
     "version": "2.7.0",
     "en": [
       "Bears now live in the forests, by day and by night. A bear that notices you roars first and then attacks with its paw and its jaws. There are none in a peaceful world.",

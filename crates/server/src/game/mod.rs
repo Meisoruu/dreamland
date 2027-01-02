@@ -17,6 +17,7 @@ mod needs;
 mod poop;
 mod saplings;
 mod session;
+mod snow;
 
 use std::collections::BTreeMap;
 
@@ -124,6 +125,7 @@ pub struct Game {
     pub cfg: Survival,
     pub clock: Clock,
     pub random: Mulberry32,
+    snowfall: snow::Snowfall,
     /// Накопилось для отправки: забирает [`Game::take_out`]
     out: Vec<Out>,
     /// Настоящее время, мс: его приносит каждый вызов
@@ -183,6 +185,7 @@ impl Game {
             cfg: options.cfg,
             clock: Clock::new(real),
             random: Mulberry32::new(options.seed),
+            snowfall: snow::Snowfall::new(options.seed),
             out: Vec::new(),
             real,
             local: options.local,
@@ -792,6 +795,7 @@ impl Game {
             self.home_changed([x, y, z], was, id);
             self.fire_changed([x, y, z], was, id);
             self.land.changed(at, was, id);
+            self.check_snow([x, y, z], was, id);
         }
         true
     }

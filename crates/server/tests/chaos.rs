@@ -25,9 +25,10 @@ use serde_json::json;
 
 const NICKS: [&str; 3] = ["Аня", "Боря", "Вера"];
 /// То, с чем чаще всего случается интересное
-const THINGS: [&str; 34] = [
+const THINGS: [&str; 35] = [
     "poop",
     "poop",
+    "snowball",
     "bear_rug",
     "bear_rug",
     "bear_rug",
@@ -155,8 +156,8 @@ impl Bot {
                     FarmOp::Eat,
                     FarmOp::Finish,
                     FarmOp::Cancel,
-                    FarmOp::Throw,
-                    FarmOp::Throw,
+                    FarmOp::Throw(1.0),
+                    FarmOp::Throw(1.5),
                     FarmOp::Animal(Some(i64::from(r.below(30)))),
                     FarmOp::Till(cell),
                     FarmOp::Fill(cell),
@@ -166,7 +167,7 @@ impl Bot {
                 // То, что в руке, чаще пускаем в дело, а не наугад
                 let n = match self.bar[slot].map_or("", Item::name) {
                     _ if r.next() < 0.3 => r.below(10),
-                    "poop" | "egg" => 3,
+                    "poop" | "egg" | "snowball" => 3,
                     "bucket" | "iron_bucket" => 7,
                     "water_bucket" | "lava_bucket" => 8,
                     "bread" => r.below(2),
@@ -282,7 +283,8 @@ impl Bot {
             }
             FromServer::Harm { amount, floor, .. } => self.hp = (self.hp - amount).max(self.hp.min(*floor)),
             FromServer::Items(list) => assert!(list.iter().all(|d| sound(d.at) && d.n > 0), "{list:?}"),
-            FromServer::Poop { at, speed } => assert!(sound(*at) && sound(*speed)),
+            FromServer::SnowHit(at) => assert!(sound(*at)),
+            FromServer::Poop { at, speed } | FromServer::Snowball { at, speed } => assert!(sound(*at) && sound(*speed)),
             FromServer::Splat { at, face } => assert!(sound(*at) && *face < 6, "{at:?} {face}"),
             FromServer::PoopHit { at, id, .. } => assert!(sound(*at) && *id > 0),
             FromServer::Inv { inv, .. } => {

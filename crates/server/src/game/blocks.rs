@@ -129,7 +129,9 @@ impl Game {
             self.broadcast(Some(id), gesture);
         } else {
             let wet = t.liquid[was as usize] != 0;
-            if was != AIR && !wet || self.sessions.values().any(|s| s.joined && s.fills(cell)) {
+            if (was != AIR && !wet && !dreamland_core::blocks::land::replaces_snow(block, was))
+                || self.sessions.values().any(|s| s.joined && s.fills(cell))
+            {
                 return None;
             }
             let below = self.block(down(cell));
@@ -143,7 +145,13 @@ impl Game {
             if survival && held != dreamland_core::items::Item::of_block(block) {
                 return None; // в руке нет такого блока
             }
-            let result = if block == CAMPFIRE && wet { CAMPFIRE_WET } else { block };
+            let result = if block == CAMPFIRE && wet {
+                CAMPFIRE_WET
+            } else if !self.land.old_rules {
+                dreamland_core::blocks::land::turf_under(block, self.block(up(cell)))
+            } else {
+                block
+            };
             if !self.put(cell, result) {
                 self.warn_limit(id);
                 return None;

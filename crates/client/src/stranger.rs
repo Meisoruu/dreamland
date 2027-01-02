@@ -132,7 +132,11 @@ fn free(w: &World, x: i32, y: i32, z: i32) -> bool {
 
 /// Можно ли встать ногами в эту клетку
 fn room(w: &World, x: i32, y: i32, z: i32) -> bool {
-    ground(w, x, y - 1, z) && free(w, x, y, z) && free(w, x, y + 1, z) && w.light(x, y, z) >= DARK
+    let snow = dreamland_core::blocks::land::snow_depth(w.get(x, y, z)).is_some();
+    ground(w, x, y - 1, z)
+        && (if snow { free(w, x, y + 2, z) } else { free(w, x, y, z) })
+        && free(w, x, y + 1, z)
+        && w.light(x, y, z) >= DARK
 }
 
 impl Stranger {
@@ -252,6 +256,9 @@ fn spot(a: &Around, ease: f64, random: &mut Mulberry32) -> Option<(u32, Point)> 
     });
     if let Some(b) = beside.filter(|b| room(w, floor(b.x), y, floor(b.z)) && !log(floor(b.x), floor(b.z))) {
         (p, good) = (b, 3);
+    }
+    if let Some(depth) = dreamland_core::blocks::land::snow_depth(w.get(floor(p.x), y, floor(p.z))) {
+        p.y += f64::from(depth) / 8.0;
     }
     if a.sight.sees(mid(p), MARGIN * 0.9) {
         return None;
@@ -376,7 +383,9 @@ mod tests {
     #[test]
     fn finds_a_place_in_the_snow() {
         let (w, eye) = stand_in(206155267, 51, -14, 7);
-        assert!(natural(w.get(51, floor(eye.y - 1.7), -14)));
+        let surface = floor(eye.y - 1.7);
+        assert!(dreamland_core::blocks::land::snow_depth(w.get(51, surface, -14)).is_some());
+        assert!(natural(w.get(51, surface - 1, -14)));
         let mut random = Mulberry32::new(4);
         let stood = (0..16).filter(|&turn| {
             let s = sight(eye, f64::from(turn) * PI / 8.0);

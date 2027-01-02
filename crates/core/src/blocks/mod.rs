@@ -179,7 +179,9 @@ pub fn plant_holds(plant: Id, under: Id) -> bool {
 
 /// Что остаётся на месте сломанного блока: сверху затекает вода, лёд над водой тает
 pub fn left_after(id: Id, above: Id, below: Id) -> Id {
-    if is_water(above) {
+    if land::snow_depth(id).is_some_and(|n| n > 1) {
+        id - 1
+    } else if is_water(above) {
         WATER_FLOW_1
     } else if id == ICE && is_water(below) {
         WATER
@@ -351,6 +353,7 @@ fn build() -> Tables {
     logs::install(&mut b);
     saplings::install(&mut b);
     home::install_rug(&mut b);
+    land::install_snow(&mut b);
     finish(b)
 }
 
@@ -381,6 +384,9 @@ fn finish(b: Builder) -> Tables {
     };
     for b in &t.blocks {
         let i = b.id as usize;
+        if let Some(depth) = land::snow_depth(b.id) {
+            t.low[i] = f32::from(depth) / 8.0;
+        }
         t.opaque[i] = u8::from(b.kind == Kind::Solid);
         let thin = t.home[i].as_ref().is_some_and(|h| h.torch || h.rug) || t.farm[i].as_ref().is_some_and(|f| f.plant);
         t.solid[i] = u8::from(!thin && matches!(b.kind, Kind::Solid | Kind::Cutout));

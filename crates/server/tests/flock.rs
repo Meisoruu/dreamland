@@ -118,7 +118,7 @@ fn replay(n: usize, run: &Value, feeds: &[Option<Item>]) {
                         item: a[2].as_str().and_then(Item::find),
                     };
                     if op == "throw" {
-                        stock.throw(&mut barn!(), &hand);
+                        stock.throw(&mut barn!(), &hand, 1.0);
                     } else {
                         stock.feed(&mut barn!(), &hand, js::int32(&a[3]).unwrap_or(0));
                     }

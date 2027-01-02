@@ -134,10 +134,29 @@ fn snow_makes_the_spruce_snowy() {
     let mut g = Garden::new(&folder("sapling-snow"));
     g.clear();
     g.put(-1, SNOWY_GRASS);
+    assert_eq!(g.block(-1), dreamland_core::blocks::GRASS);
+    let [x, y, z] = g.at;
+    g.game.set(x + 1, y - 1, z, DIRT);
+    g.game.set(x + 1, y, z, dreamland_core::blocks::land::FIRST_LAYER);
     g.put(0, SPRUCE_SAPLING);
     let before = g.count(|id| id == SNOWY_LEAVES);
     g.wait(610.0);
     assert!(g.count(|id| id == SNOWY_LEAVES) > before + 8);
+}
+
+/// Снег на чужой листве стволу не помеха: иначе саженец ждал бы вечно
+#[test]
+fn grows_through_snow_on_leaves() {
+    use dreamland_core::blocks::{LEAVES, land::FIRST_LAYER};
+    let mut g = Garden::new(&folder("sapling-under-snow"));
+    g.clear();
+    g.put(-1, DIRT);
+    g.put(0, tables().id("oak_sapling").unwrap());
+    let [x, y, z] = g.at;
+    g.game.set(x, y + 2, z, LEAVES);
+    g.game.set(x, y + 3, z, FIRST_LAYER);
+    g.wait(610.0);
+    assert!((0..=3).all(|up| log(g.block(up))), "ствол не прошёл сквозь снег");
 }
 
 /// Под потолком дерево ждёт, без него вырастает; время ожидания и само дерево переживают сохранение; срубленное облетает

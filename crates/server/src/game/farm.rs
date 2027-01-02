@@ -491,8 +491,18 @@ impl Game {
         let item = s.item(Some(slot));
         let name = item.map_or("", Item::name);
         let (FarmOp::Till(p) | FarmOp::Fill(p) | FarmOp::Pour(p) | FarmOp::Touch(p)) = op else {
-            if op == FarmOp::Throw && name == "poop" {
-                return self.throw_poop(id, slot);
+            if let FarmOp::Throw(power) = op
+                && dreamland_core::throwing::speed(name).is_some()
+            {
+                // Силу копят только сидя
+                let power = if s.crouch { power } else { 1.0 };
+                if !self.land.old_rules {
+                    self.broadcast(Some(id), FromServer::Gesture { id: i64::from(id), place: false, item });
+                }
+                if name != "egg" {
+                    return self.throw_lump(id, slot, name == "snowball", power);
+                }
+                return self.stock_action(id, slot, item, FarmOp::Throw(power));
             }
             return self.stock_action(id, slot, item, op);
         };
@@ -675,7 +685,7 @@ impl Game {
     pub(super) fn place_farm(&mut self, p: Cell, id: Id) -> bool {
         let Some(g) = field(id) else { return false };
         let under = self.block(down(p));
-        if self.block(p) != AIR || self.in_the_way(p, id) {
+        if (self.block(p) != AIR && !dreamland_core::blocks::land::replaces_snow(id, self.block(p))) || self.in_the_way(p, id) {
             return false;
         }
         if if g.plant { !plant_holds(id, under) } else { !solid(under) && under != GLASS } {
@@ -843,6 +853,7 @@ impl Game {
                 self.farm.weather = self.random.below(6) as usize;
             }
         }
+        self.tick_snow(dt);
         let plots = self.farm.plots.list.len();
         if plots > 0 {
             for _ in 0..plots.min((plots as f64 * dt / 7.0).ceil() as usize + 2) {
@@ -924,7 +935,7 @@ impl Game {
         let hand = Hand { at: s.at, yaw: s.yaw, pitch: s.pitch, crouch: s.crouch, slot, item };
         let out = self.with_barn(|stock, barn| match op {
             FarmOp::Animal(Some(animal)) => stock.feed(barn, &hand, i32::try_from(animal).unwrap_or(0)),
-            FarmOp::Throw => stock.throw(barn, &hand),
+            FarmOp::Throw(power) => stock.throw(barn, &hand, power),
             _ => {}
         });
         self.after_barn(out, Some(id));

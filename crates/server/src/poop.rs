@@ -1,4 +1,4 @@
-//! Какашки: когда пора корове и медведю и как летит брошенная. Летит она дугой и шлёпается о стену, пол или игрока.
+//! Какашки: когда пора корове, овце и медведю и как летит брошенная. Летит она дугой и шлёпается о стену, пол или игрока.
 //! Грань и точка удара — точные, до коробок полублоков и заборов: по ним клиенты рисуют след.
 
 use dreamland_core::blocks::shapes::{Aabb, Blocks};
@@ -6,12 +6,10 @@ use dreamland_core::blocks::tables;
 use dreamland_core::config::PLAYER_HALF_W;
 use dreamland_core::math::{Point, floor};
 
-/// Корова и медведь: первый раз — через столько секунд после встречи с игроком, дальше — через столько, от и до
+/// Корова, овца и медведь: первый раз — через столько секунд после встречи с игроком, дальше — через столько, от и до
 pub const FIRST: (f64, f64) = (10.0, 60.0);
 pub const AGAIN: (f64, f64) = (90.0, 210.0);
 
-/// Скорость броска, блоков в секунду
-pub const SPEED: f64 = 15.0;
 /// Сразу в воздухе — не больше
 pub const MAX: usize = 80;
 const GRAVITY: f64 = 16.0;
@@ -32,6 +30,8 @@ pub struct Lump {
     pub at: Point,
     pub speed: Point,
     pub t: f64,
+    /// Снежок: летит так же, но следов не оставляет
+    pub snow: bool,
 }
 
 /// Игрок, в которого можно попасть: ноги и рост
@@ -154,6 +154,8 @@ mod tests {
     use super::*;
     use dreamland_core::blocks::{AIR, Id, STONE, WATER};
 
+    const SPEED: f64 = 15.0;
+
     /// Пол на высоте 10, стена с x = 5; за z = 20 — вода
     struct Yard;
 
@@ -169,7 +171,7 @@ mod tests {
 
     fn run(at: [f64; 3], speed: [f64; 3], bodies: &[Body]) -> Hit {
         let p = |[x, y, z]: [f64; 3]| Point::new(x, y, z);
-        let mut lump = Lump { by: 1, at: p(at), speed: p(speed), t: 0.0 };
+        let mut lump = Lump { by: 1, at: p(at), speed: p(speed), t: 0.0, snow: false };
         (0..400).find_map(|_| fly(&Yard, &mut lump, bodies, 0.05)).expect("долетела")
     }
 

@@ -15,5 +15,6 @@ pub mod protocol;
 pub mod skin;
 pub mod sky;
 pub mod survival;
+pub mod throwing;
 pub mod view;
 pub mod world;

@@ -17,6 +17,7 @@ fn good() -> Vec<Value> {
         json!({"type":"farm","slot":3,"op":"use","x":-5,"y":60,"z":7}),
         json!({"type":"farm","slot":0,"op":"animal","id":12}),
         json!({"type":"farm","slot":0,"op":"throw"}),
+        json!({"type":"farm","slot":0,"op":"throw","power":1.25}),
         json!({"type":"farm","slot":8,"op":"eat"}),
         json!({"type":"farm","slot":8,"op":"finish"}),
         json!({"type":"farm","slot":8,"op":"cancel"}),

@@ -35,12 +35,12 @@ pub struct Features {
     pub version: u8,
     /// Деревья с ветвями
     pub trees: bool,
-    /// 1 — самая первая земля, 2 — с поясами климата (до 2.2.0), 3 — из плотности
+    /// 1 — самая первая земля, 2 — с поясами климата (до 2.2.0), 3 — из плотности, 4 — с отдельным снежным покровом
     pub land: u8,
 }
 
 impl Features {
-    pub const NEW: Self = Self { flora: true, version: 4, trees: true, land: 3 };
+    pub const NEW: Self = Self { flora: true, version: 4, trees: true, land: 4 };
 }
 
 /// Всё, что нужно, кроме зерна, чтобы построить мир
@@ -203,7 +203,7 @@ impl Generator {
         let Rules { mut features, old } = rules.into();
         let past = old.map(|cells| Past::new(Generator::new(seed, features), &cells));
         if past.is_some() {
-            features.land = Features::NEW.land;
+            features.land = 3; // переходная полоса прежних миров сохраняет исходный рельеф
         }
         let offset = if features.version >= 3 { DEPTH } else { 0 };
         let sea = SEA_LEVEL + offset;
@@ -279,7 +279,15 @@ impl Generator {
     pub fn column(&self, xi: i32, zi: i32) -> Column {
         let n = &self.noises;
         if let Some(terrain) = &self.terrain {
-            return terrain.column(xi, zi, self.past.as_ref());
+            let mut col = terrain.column(xi, zi, self.past.as_ref());
+            if self.features.land >= 4 && super::biomes::BIOMES[col.biome as usize].cold {
+                col.top = match col.top {
+                    b::SNOWY_GRASS => b::GRASS,
+                    b::SNOW => b::STONE,
+                    other => other,
+                };
+            }
+            return col;
         }
         if let Some(ground) = &self.ground {
             return ground.column(n, xi, zi);
@@ -396,6 +404,29 @@ impl Generator {
         max_y = max_y.max(self.grow(&mut data, (x0, z0), &at, &elder));
         if let Some(past) = &self.past {
             max_y = max_y.max(past.generator.grow(&mut data, (x0, z0), &at, &|x, z| !elder(x, z)));
+        }
+        // Только после деревьев, растений и построек. Снег лежит на первом препятствии со стороны неба.
+        if self.features.land >= 4 {
+            let top = max_y.min(HEIGHT as i32 - 1);
+            for z in 0..16 {
+                for x in 0..16 {
+                    if !super::biomes::BIOMES[at(x, z).biome as usize].cold {
+                        continue;
+                    }
+                    for y in (1..=top).rev() {
+                        let i = block_index(x, y, z);
+                        if data[i] == b::AIR {
+                            continue;
+                        }
+                        if y + 1 < HEIGHT as i32 && b::land::supports_snow(data[i]) {
+                            data[i + CHUNK * CHUNK] = b::land::FIRST_LAYER;
+                            data[i] = b::land::turf_under(data[i], b::land::FIRST_LAYER);
+                            max_y = max_y.max(y + 1);
+                        }
+                        break;
+                    }
+                }
+            }
         }
         Chunk { data, max_y: max_y.min(HEIGHT as i32 - 1), dim: Vec::new() }
     }
@@ -731,7 +762,11 @@ impl Generator {
                     self.plant_at(x, z, &self.column(x, z)).is_none()
                 });
                 if clear && !self.caves.as_ref().is_some_and(|c| c.opening(self, x, z)) {
-                    return Spawn { x: f64::from(x) + 0.5, y: f64::from(col.h + 1), z: f64::from(z) + 0.5 };
+                    let mut y = f64::from(col.h + 1);
+                    if self.features.land >= 4 && super::biomes::BIOMES[col.biome as usize].cold {
+                        y += 1.0 / 8.0;
+                    }
+                    return Spawn { x: f64::from(x) + 0.5, y, z: f64::from(z) + 0.5 };
                 }
             }
         }

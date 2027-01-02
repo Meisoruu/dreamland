@@ -10,6 +10,7 @@ use dreamland_core::mobs::sheep::{Lead, Sheep, State, Watcher, stand_at};
 
 use crate::poop::{AGAIN, FIRST};
 use crate::sheep::{Animal, Flock, MAX};
+use dreamland_core::throwing::{self, velocity};
 
 /// Поднимает хвост — и через столько секунд падает
 const STRAIN: f64 = 0.5;
@@ -36,7 +37,7 @@ pub enum Effect {
         give: Option<&'static str>,
     },
     Drop([i32; 3], Stack),
-    /// Из коровы вышла какашка: откуда и с какой скоростью
+    /// Из коровы или овцы вышла какашка: откуда и с какой скоростью
     Dung {
         at: Point,
         speed: Point,
@@ -74,7 +75,7 @@ pub struct Stock {
     pub eggs: Vec<Egg>,
     serial: i32,
     queue: f64,
-    /// Коровы, которые уже тужатся, и сколько им осталось, с
+    /// Коровы и овцы, которые уже тужатся, и сколько им осталось, с
     strain: Vec<(i32, f64)>,
 }
 
@@ -130,16 +131,15 @@ impl<W: World + ?Sized> Barn<'_, W> {
 
 impl Stock {
     /// Бросить яйцо
-    pub fn throw(&mut self, barn: &mut Barn<'_, impl World + ?Sized>, hand: &Hand) {
+    pub fn throw(&mut self, barn: &mut Barn<'_, impl World + ?Sized>, hand: &Hand, power: f64) {
         if hand.item != Item::find("egg") || self.eggs.len() > 80 {
             return;
         }
-        let cp = cos(hand.pitch);
         self.serial += 1;
         let egg = Egg {
             id: self.serial,
             at: Point::new(hand.at.x, hand.at.y + eye_height(hand.crouch), hand.at.z),
-            speed: Point::new(-sin(hand.yaw) * cp * 12.0, sin(hand.pitch) * 12.0, -cos(hand.yaw) * cp * 12.0),
+            speed: velocity(hand.yaw, hand.pitch, throwing::speed("egg").unwrap_or_default() * power),
             t: 0.0,
         };
         self.eggs.push(egg);
@@ -237,7 +237,7 @@ fn fly(egg: &mut Egg, barn: &mut Barn<'_, impl World + ?Sized>, dt: f64) -> bool
     false
 }
 
-/// Какашка выходит сзади, под хвостом, и падает за корову. Зад упёрся в стену — падает под ней самой
+/// Какашка выходит сзади, под хвостом, и падает за животное. Зад упёрся в стену — падает под ним самим
 fn relieve(b: &Sheep, w: &(impl World + ?Sized)) -> Effect {
     let (h, s, c) = (b.hitbox(), sin(b.yaw), cos(b.yaw));
     let back = |far: f64| Point::new(b.x + s * far, b.y + h.y[1] * 0.62, b.z + c * far);
@@ -268,8 +268,8 @@ fn ready(barn: &mut Barn<'_, impl World + ?Sized>, players: &[Watcher], strain: 
                 barn.flock.set_state(id, "crouch", None, barn.random);
                 barn.out.push(Effect::Drop(cell(at), Stack::of("egg", 1)));
             }
-        } else if !classic && a.body.kind == 1 && a.body.young == 0 {
-            // В прежней игре коровы этого не умели
+        } else if !classic && a.body.kind != 2 && a.body.young == 0 {
+            // Корова и овца; в прежней игре они этого не умели
             let due = *a.dung.get_or_insert_with(|| after(barn.random.next(), FIRST));
             let stands = !matches!(a.body.state, State::Sleep | State::Flee) && a.body.hurt_t <= 0.0;
             if due <= now && stands {

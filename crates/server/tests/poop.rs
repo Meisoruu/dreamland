@@ -77,8 +77,17 @@ impl Field {
 
 #[test]
 fn cow_leaves_a_pile() {
-    let mut f = Field::new("poop-cow");
-    // Появляются каждый раз в новом месте — стелем корове ровный луг
+    leaves_a_pile("cow");
+}
+
+#[test]
+fn sheep_leaves_a_pile() {
+    leaves_a_pile("sheep");
+}
+
+fn leaves_a_pile(who: &str) {
+    let mut f = Field::new(&format!("poop-{who}"));
+    // Появляются каждый раз в новом месте — стелем ровный луг
     let [x, y, z] = [f.me.x, f.me.y, f.me.z].map(|v| v.floor() as i32);
     for (a, c) in (-12..=12).flat_map(|a| (-12..=12).map(move |c| (a, c))) {
         f.game.set(x + a, y - 1, z + c, GRASS);
@@ -86,14 +95,14 @@ fn cow_leaves_a_pile() {
             f.game.set(x + a, y + b, z + c, AIR);
         }
     }
-    f.say(FromClient::Chat("/cow 1".into()));
+    f.say(FromClient::Chat(format!("/{who} 1")));
     f.wait(75.0);
     let at = f
         .find(|m| match m {
             FromServer::Items(list) => list.iter().find(|d| d.item.name() == "poop").map(|d| d.at),
             _ => None,
         })
-        .expect("за минуту корова должна успеть");
+        .expect("за минуту должна успеть");
     assert!(at.distance(f.me) < 60.0, "{at:?}");
     assert!(f.find(|m| matches!(m, FromServer::FarmFx(_, "plop")).then_some(())).is_some(), "и это слышно");
 }
@@ -102,7 +111,7 @@ fn cow_leaves_a_pile() {
 fn flies_and_lands() {
     let mut f = Field::new("poop-throw");
     f.look(f.me, -1.5);
-    f.farm(FarmOp::Throw);
+    f.farm(FarmOp::Throw(1.0));
     f.wait(2.0);
     assert!(f.find(|m| matches!(m, FromServer::Poop { .. }).then_some(())).is_some(), "полетела");
     let (at, face) = f.find(|m| if let FromServer::Splat { at, face } = m { Some((*at, *face)) } else { None }).unwrap();
@@ -116,10 +125,61 @@ fn flies_and_lands() {
         f.game.set(x, y, z, AIR);
     }
     f.look(f.me, std::f64::consts::FRAC_PI_2);
-    f.farm(FarmOp::Throw);
+    f.farm(FarmOp::Throw(1.0));
     f.wait(3.0);
     let hit = f.find(|m| if let FromServer::PoopHit { id, head, .. } = m { Some((*id, *head)) } else { None });
     assert!(matches!(hit, Some((_, true))), "{hit:?}");
+}
+
+/// Снежок тратится, рассыпается о пол и о голову, но не пачкает
+#[test]
+fn snowball_flies_and_breaks() {
+    let mut f = Field::new("snowball-throw");
+    for up in 1..14 {
+        let [x, y, z] = [f.me.x, f.me.y + f64::from(up), f.me.z].map(|v| v.floor() as i32);
+        f.game.set(x, y, z, AIR);
+    }
+    f.say(FromClient::Inv { seq: Some(2), op: Some(InvOp::Bag(Action::CreativeSet(0, Item::of("snowball")))) });
+    f.wait(0.2);
+    for pitch in [-1.5, std::f64::consts::FRAC_PI_2] {
+        f.heard.clear();
+        f.look(f.me, pitch);
+        f.farm(FarmOp::Throw(1.0));
+        f.wait(3.0);
+        assert!(f.find(|m| matches!(m, FromServer::Snowball { .. }).then_some(())).is_some(), "полетел");
+        let at = f.find(|m| if let FromServer::SnowHit(at) = m { Some(*at) } else { None }).expect("рассыпался");
+        assert!(at.distance(f.me) < 2.5, "{at:?} {:?}", f.me);
+        let dirty = |m: &FromServer| matches!(m, FromServer::Poop { .. } | FromServer::Splat { .. } | FromServer::PoopHit { .. });
+        assert!(!f.heard.iter().any(dirty), "следов нет");
+    }
+}
+
+/// С накопленной силой летит быстрее, но не сверх предела, и только если игрок сидит
+#[test]
+fn power_needs_crouching() {
+    for name in ["snowball", "poop", "egg"] {
+        let mut f = Field::new(&format!("power-{name}"));
+        f.say(FromClient::Inv { seq: Some(2), op: Some(InvOp::Bag(Action::CreativeSet(0, Item::of(name)))) });
+        f.wait(0.2);
+        let usual = dreamland_core::throwing::speed(name).unwrap();
+        for (crouch, want) in [(false, usual), (true, usual * 1.5)] {
+            f.say(FromClient::Move(Move { at: Some(f.me), yaw: 0.0, pitch: 0.5, crouch, climb: 0.0, slot: Some(0) }));
+            f.wait(0.2);
+            f.heard.clear();
+            f.farm(FarmOp::Throw(1.5));
+            f.wait(0.2);
+            let v = f
+                .find(|m| match m {
+                    FromServer::Egg { speed, .. } | FromServer::Poop { speed, .. } | FromServer::Snowball { speed, .. } => {
+                        Some(*speed)
+                    }
+                    _ => None,
+                })
+                .expect("полетело");
+            let v = (v.x * v.x + v.y * v.y + v.z * v.z).sqrt();
+            assert!((v - want).abs() < 0.02, "{name}, сидит {crouch}: {v}, а надо {want}");
+        }
+    }
 }
 
 #[test]

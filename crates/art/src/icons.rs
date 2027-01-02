@@ -122,6 +122,13 @@ fn farm(s: &mut Sheet, id: &str, color: &str) {
             s.rect(x - w, y + j, 2 * w + 1, 1, c);
         }
     };
+    if id == "snowball" {
+        blob(s, 8, 8, 7, 7, grey(0x72_94b4));
+        blob(s, 8, 8, 6, 6, grey(0xb6_d6ed));
+        blob(s, 7, 7, 5, 5, color);
+        s.rect(5, 4, 3, 2, grey(0xff_ffff));
+        return;
+    }
     if ["bucket", "milk", "iron_bucket", "lava_bucket", "water_bucket"].contains(&id) {
         s.rect(4, 1, 8, 1, shade);
         s.rect(3, 2, 1, 5, shade);
@@ -330,6 +337,9 @@ fn flat(item: Item) -> Sheet {
 }
 
 fn color_of(id: &str) -> Option<&'static str> {
+    if id == "snowball" {
+        return Some("#e7f5ff");
+    }
     dreamland_core::items::GOODS.iter().find(|g| g.0 == id).map(|g| g.4)
 }
 

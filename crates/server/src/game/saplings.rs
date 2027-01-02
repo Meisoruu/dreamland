@@ -74,6 +74,18 @@ impl Game {
             self.saplings.due.swap_remove(&p);
             return true;
         };
+        // Саженец и покров не могут занимать одну клетку. Смотрим на снег рядом.
+        use dreamland_core::world::trees::Wood;
+        let [x, y, z] = p;
+        let wood = if matches!(wood, Wood::Spruce)
+            && [(1, 0), (-1, 0), (0, 1), (0, -1)]
+                .iter()
+                .any(|&(dx, dz)| dreamland_core::blocks::land::snow_depth(self.block([x + dx, y, z + dz])).is_some())
+        {
+            Wood::Snowy
+        } else {
+            wood
+        };
         let t = tables();
         for _ in 0..SHAPES {
             let shape = (self.random.next() * f64::from(i32::MAX)) as i32;
@@ -90,7 +102,10 @@ impl Game {
                     continue;
                 }
                 let i = now as usize;
-                let gives_way = now == AIR || t.leaf_kind[i] != 0 || t.farm[i].as_ref().is_some_and(|f| f.plant);
+                let gives_way = now == AIR
+                    || t.leaf_kind[i] != 0
+                    || t.farm[i].as_ref().is_some_and(|f| f.plant)
+                    || dreamland_core::blocks::land::snow_depth(now).is_some();
                 if taken || !gives_way {
                     fits = false;
                     break;

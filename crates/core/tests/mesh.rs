@@ -389,6 +389,30 @@ cases! {
     every_sparse every_dense edges water_mix lava_mix leaves litter
 }
 
+#[test]
+fn snow_layers_have_distinct_heights() {
+    use dreamland_core::blocks::land::{FIRST_LAYER, LAYERS};
+    let mut data: Box<Blocks> = Box::new([0; CHUNK_VOLUME]);
+    for n in 0..LAYERS {
+        data[block_index(5 + i32::from(n), 1, 6)] = STONE;
+        data[block_index(5 + i32::from(n), 2, 6)] = FIRST_LAYER + n;
+    }
+    let chunk = Chunk { data, max_y: 2, dim: Vec::new() };
+    let mut got = Record::default();
+    Mesher::default().build(&[Some(&chunk); 9], 0, 0, &mut got);
+    let mut tops = Vec::new();
+    for face in &got.faces[1] {
+        if let Face::Free(q) = face
+            && q.tile == tile::SNOW
+            && q.side == 3
+        {
+            tops.push(q.pos[0][1]);
+        }
+    }
+    tops.sort_by(f32::total_cmp);
+    assert_eq!(tops, [2.125, 2.25, 2.375, 2.5]);
+}
+
 /// Сквозь лёд видно: он в полупрозрачном слое, вода под ним своей поверхности не рисует, дно видно, свет проходит
 #[test]
 fn ice_is_clear() {

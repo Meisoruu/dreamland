@@ -13,7 +13,8 @@ pub const WORLD_LIMIT: i32 = 30000;
 /// 32 — лежачие брёвна
 /// 34 — саженцы
 /// 35 — медведь и ковёр из его шкуры
-pub const PROTOCOL: u32 = 35;
+/// 36 — генерация отдельных слоёв снега и их замена в одной клетке
+pub const PROTOCOL: u32 = 36;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Секунд в игровых сутках
 pub const DAY_LENGTH: f64 = 600.0;

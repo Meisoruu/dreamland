@@ -19,6 +19,7 @@ use crate::season::Season;
 use crate::session::Cue;
 use crate::sounds::{fade, fade_to};
 use crate::world::World;
+use dreamland_server::poop::Hit;
 
 /// Дальше костры не дымят
 const FX_RANGE: f64 = 48.0;
@@ -47,6 +48,8 @@ const FLIERS: i32 = 55;
 /// Раз в столько секунд крыши смотрятся заново
 const ROOFS_EVERY: f64 = 0.6;
 const GRAVITY: f64 = 16.0;
+/// Между точками линии броска, блоков
+const TRACE_STEP: f64 = 0.7;
 
 /// Коробка одного цвета; `turn` — вокруг оси Z
 #[derive(Clone, Copy, Debug)]
@@ -71,6 +74,8 @@ struct Egg {
     at: Point,
     speed: Point,
     t: f64,
+    /// Это снежок
+    snow: bool,
 }
 
 /// Сколько осталось до следующей частицы костра
@@ -101,6 +106,7 @@ pub struct Effects {
     /// Первая свободная клетка под небом
     roofs: HashMap<(i32, i32), i32>,
     pub biome: usize,
+    biome_cell: Option<(i32, i32)>,
     look: f64,
     pub t: f64,
     lightning: f64,
@@ -129,6 +135,7 @@ impl Default for Effects {
             splats: Vec::new(),
             roofs: HashMap::new(),
             biome: 0,
+            biome_cell: None,
             look: 0.0,
             t: 0.0,
             lightning: 7.0,
@@ -191,6 +198,7 @@ impl Effects {
         for p in [&mut self.flock, &mut self.fire, &mut self.foes, &mut self.air] {
             p.clear();
         }
+        self.biome_cell = None;
         self.hearths.clear();
         self.smoulders.clear();
         self.roofs.clear();
@@ -201,7 +209,59 @@ impl Effects {
     }
 
     pub fn egg(&mut self, at: Point, speed: Point) {
-        self.eggs.push(Egg { at, speed, t: 0.0 });
+        self.eggs.push(Egg { at, speed, t: 0.0, snow: false });
+    }
+
+    pub fn snowball(&mut self, at: Point, speed: Point) {
+        self.eggs.push(Egg { at, speed, t: 0.0, snow: true });
+    }
+
+    pub fn snowballs(&self) -> usize {
+        self.eggs.iter().filter(|e| e.snow).count()
+    }
+
+    /// Линия будущего броска: точки через равные промежутки бегут к цели, на ней — метка. `power` — накопленная сила, 0…1
+    pub fn trace(&mut self, path: &[Point], hand: Point, end: Option<Hit>, power: f64) {
+        let calm = [0xff_ffff, 0xff_d36b].map(hex);
+        let color = std::array::from_fn(|i| calm[0][i] + (calm[1][i] - calm[0][i]) * power);
+        let whole: f64 = path.windows(2).map(|w| w[0].distance(w[1])).sum();
+        let (mut next, mut gone) = (0.5 + (self.t * 1.6).fract() * TRACE_STEP, 0.0);
+        for w in path.windows(2) {
+            let long = w[0].distance(w[1]);
+            while next < gone + long {
+                let k = (next - gone) / long;
+                let near = (1.0 - next / whole.min(6.0)).max(0.0);
+                let at = |a: f64, b: f64, side: f64| a + (b - a) * k + side * near;
+                let at = [at(w[0].x, w[1].x, hand.x), at(w[0].y, w[1].y, hand.y), at(w[0].z, w[1].z, hand.z)];
+                self.speck(at, [0.03 + 0.0045 * next; 3], color, 0.0);
+                next += TRACE_STEP;
+            }
+            gone += long;
+        }
+        let Some(&p) = path.last() else { return };
+        let wide = 0.24 + 0.006 * whole;
+        match end {
+            Some(Hit::Wall { face, .. }) => {
+                let mut size = [wide; 3];
+                size[face / 2] = 0.03;
+                self.speck([p.x, p.y, p.z], size, color, 0.0);
+            }
+            Some(Hit::Player { .. }) => self.speck([p.x, p.y, p.z], [wide; 3], hex(0xff_6b57), 0.0),
+            _ => {}
+        }
+    }
+
+    /// Снежок рассыпался: где — знает сервер
+    pub fn powder(&mut self, at: Point, random: &mut Mulberry32) {
+        let flying = self.eggs.iter().enumerate().filter(|(_, e)| e.snow).map(|(i, e)| (i, e.at.distance(at)));
+        if let Some((i, _)) = flying.min_by(|a, b| a.1.total_cmp(&b.1)).filter(|n| n.1 < 4.0) {
+            self.eggs.remove(i);
+        }
+        for color in [0xff_ffff, 0xe7_f5ff, 0xc9_e2f2].into_iter().cycle().take(14) {
+            let mut spread = || (random.next() - 0.5) * 0.5;
+            let at = Point::new(at.x + spread(), at.y + spread(), at.z + spread());
+            self.bits.push(Bit { at, t: 0.0, color: hex(color), heart: false });
+        }
     }
 
     /// Какашка долетела: где — знает сервер. Летевшая рядом исчезает, во все стороны — брызги
@@ -262,7 +322,11 @@ impl Effects {
         if self.look <= 0.0 {
             self.look = ROOFS_EVERY;
             self.roofs.clear();
-            self.biome = m.w.generator.column(floor(c.x), floor(c.z)).biome as usize;
+        }
+        let cell = (floor(c.x), floor(c.z));
+        if self.biome_cell != Some(cell) {
+            self.biome_cell = Some(cell);
+            self.biome = m.w.generator.column(cell.0, cell.1).biome as usize;
         }
         let biome = &BIOMES[self.biome];
         season.update(dt, biome.cold);
@@ -272,7 +336,10 @@ impl Effects {
         let mut say = |name, v: f64, side| cues.push(Cue::Sound(name, v * volume, side));
 
         season.flash *= exp(-dt * 10.0);
-        if season.weather == 5 {
+        if biome.cold || season.weather != 5 {
+            self.thunder = 0.0;
+            season.flash = 0.0;
+        } else {
             self.lightning -= dt;
             if self.lightning < 0.0 {
                 self.lightning = 5.0 + random.next() * 12.0;
@@ -288,7 +355,7 @@ impl Effects {
             }
         }
         // Запись дождя длится 1,28 с, из них 0,56 с занимает плавный переход
-        if wet <= 0.04 {
+        if biome.cold || wet <= 0.04 {
             self.rain_sound = 0.0;
         } else {
             self.rain_sound -= dt;
@@ -299,10 +366,8 @@ impl Effects {
                 let above = m.w.get(floor(c.x), top, floor(c.z));
                 let wooden = tables().log_kind[above as usize] != 0 || above == PLANKS;
                 let level = if under && !wooden { 0.72 } else { 1.0 };
-                if season.frost < 0.95 {
-                    let name = if under { "rainWood" } else { "rain" };
-                    say(name, wet * level * (1.0 - season.frost), self.rain_side * (0.18 + random.next() * 0.18));
-                }
+                let name = if under { "rainWood" } else { "rain" };
+                say(name, wet * level, self.rain_side * (0.18 + random.next() * 0.18));
             }
         }
         self.wind_sound -= dt;
@@ -319,7 +384,7 @@ impl Effects {
                 say(if night { "cricket" } else { ["wind", "bird"][usize::from(m.time < 150.0)] }, 0.44, 0.0);
             }
         }
-        self.fall(m, wet, season.frost);
+        self.fall(m, wet, biome.cold);
         if wet < 0.25 && !biome.cold {
             self.fliers(m, night);
         }
@@ -340,12 +405,11 @@ impl Effects {
     }
 
     /// Капли и снежинки: каждая ходит по своему кругу вокруг камеры
-    fn fall(&mut self, m: &Moment, wet: f64, frost: f64) {
+    fn fall(&mut self, m: &Moment, wet: f64, snow: bool) {
         let (c, t) = (m.eye, self.t);
         let [snowy, splash, drop] = [0xf4_f9ff, 0xb1_e0ef, 0x99_bdd4].map(hex);
         for n in 0..(wet * m.rain * DROPS).ceil() as i32 {
             let i = f64::from(n);
-            let snow = (i * 0.618).fract() < frost; // на границе холода — дождь пополам со снегом
             let sway = |a: f64| if snow { a * 0.45 } else { 0.0 };
             let x = c.x + wrap(i * 7.372 - c.x + 10.0 + sway((t * 0.9 + i).sin()), 20.0) - 10.0;
             let z = c.z + wrap(i * 11.1943 - c.z + 10.0 + sway((t * 0.7 + i * 1.7).cos()), 20.0) - 10.0;
@@ -353,7 +417,13 @@ impl Effects {
             if snow {
                 let y = c.y + wrap(i * 2.092 - t * (1.3 + f64::from(n % 5) * 0.22) - c.y, 13.0) - 5.0;
                 let s = 0.035 + f64::from(n % 4) * 0.011;
-                if y > h {
+                let surface = if y <= h && y > h - 1.0 {
+                    let b = m.w.get(floor(x), h as i32 - 1, floor(z));
+                    dreamland_core::blocks::land::snow_depth(b).map_or(h, |_| h - 1.0 + f64::from(tables().low[b as usize]))
+                } else {
+                    h
+                };
+                if y > surface {
                     self.speck([x, y, z], [s; 3], snowy, t + i);
                 }
                 continue;
@@ -424,7 +494,8 @@ impl Effects {
             e.at = Point::new(e.at.x + x * dt, e.at.y + y * dt, e.at.z + z * dt);
             let [x, y, z] = [e.at.x, e.at.y, e.at.z];
             if e.t <= 4.0 && !solid(w.get(floor(x), floor(y), floor(z))) {
-                self.speck([x, y, z], [0.15, 0.21, 0.15], hex(0xff_f0cc), self.t * 9.0);
+                let (size, color) = if e.snow { ([0.19; 3], 0xf4_f9ff) } else { ([0.15, 0.21, 0.15], 0xff_f0cc) };
+                self.speck([x, y, z], size, hex(color), self.t * 9.0);
                 self.eggs.push(e);
             }
         }
@@ -597,6 +668,43 @@ impl Effects {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cold_storm_has_only_snow_even_on_entry() {
+        let w = World::new(20, dreamland_core::world::Rules::NEW, 3, false, || {});
+        let (x, _, z) = w.generator.locate_biome(dreamland_core::world::biomes::SNOW, 0, 0, 6000).unwrap();
+        let m = Moment {
+            dt: 0.05,
+            w: &w,
+            eye: Point::new(x as f64, HEIGHT as f64 + 6.0, z as f64),
+            yaw: 0.0,
+            time: 1.0,
+            day_length: 600.0,
+            ambient: 1.0,
+            rain: 1.0,
+            under: false,
+        };
+        let mut fx = Effects { lightning: 0.0, thunder: 0.01, look: 0.2, ..Effects::default() };
+        let mut season = Season::default();
+        season.weather = 5;
+        season.rain = 1.0;
+        season.flash = 1.0;
+        let mut cues = Vec::new();
+        fx.weather(&m, &mut season, &mut Mulberry32::new(1), &mut cues);
+        assert_eq!((season.flash, fx.thunder), (0.0, 0.0));
+        assert!(!cues.iter().any(|c| matches!(c, Cue::Sound("thunder" | "rain" | "rainWood", ..))));
+        assert!(!fx.specks.is_empty());
+        assert!(fx.specks.iter().all(|s| s.size == [s.size[0]; 3]));
+
+        let (x, _, z) = w.generator.locate_biome(dreamland_core::world::biomes::PLAINS, 0, 0, 6000).unwrap();
+        let m = Moment { eye: Point::new(x as f64, m.eye.y, z as f64), ..m };
+        season.weather = 4;
+        fx.thunder = 0.01;
+        fx.weather(&m, &mut season, &mut Mulberry32::new(1), &mut cues);
+        assert!(cues.iter().any(|c| matches!(c, Cue::Sound("rain", ..))));
+        assert!(!cues.iter().any(|c| matches!(c, Cue::Sound("thunder", ..))));
+        assert!(fx.specks.iter().any(|s| s.size[1] > 0.2));
+    }
 
     #[test]
     fn a_fire_smokes_and_dies() {

@@ -548,8 +548,11 @@ impl Game {
                 if !soft(p) || p[1] + 1 >= HEIGHT as i32 || !support(self.block(down(p))) {
                     continue;
                 }
-                if self.block(p) == AIR && self.block(up(p)) == AIR {
-                    return Point::new(f64::from(x) + 0.5, f64::from(p[1]), f64::from(z) + 0.5);
+                // На снегу у кровати встают сверху покрова
+                let depth = dreamland_core::blocks::land::snow_depth(self.block(p));
+                if (self.block(p) == AIR || depth.is_some()) && self.block(up(p)) == AIR {
+                    let y = f64::from(p[1]) + f64::from(depth.unwrap_or(0)) / 8.0;
+                    return Point::new(f64::from(x) + 0.5, y, f64::from(z) + 0.5);
                 }
             }
         }

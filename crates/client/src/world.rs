@@ -270,6 +270,12 @@ impl World {
         }
         let chunk = Arc::make_mut(&mut e.chunk);
         chunk.data[i] = id;
+        // Смена покрова и фактуры земли — один меш, в том числе при откате предсказания.
+        let snow = |b| b == dreamland_core::blocks::SNOW || dreamland_core::blocks::land::snow_depth(b).is_some();
+        if y > 0 && snow(old) != snow(id) {
+            let below = i - SIZE as usize * SIZE as usize;
+            chunk.data[below] = dreamland_core::blocks::land::turf_under(chunk.data[below], id);
+        }
         chunk.dim.retain(|d| usize::from(d.0) != i);
         self.changed = true;
         // Поворот створки, соединения ограды, рост посева не меняют свет у соседей

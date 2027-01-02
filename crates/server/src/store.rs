@@ -601,7 +601,8 @@ impl WorldStore {
         let terrain = get(TERRAIN);
         let old = terrain["old"].as_array().map(|list| list.iter().filter_map(pair).collect::<Vec<_>>());
         let land = match get("land") {
-            _ if !self.loaded || (terrain.is_object() && old.is_none()) => 3,
+            _ if !self.loaded || terrain["v"] == 2 && old.is_none() => Features::NEW.land,
+            _ if terrain.is_object() && old.is_none() => 3,
             v if v == 2 => 2,
             _ => 1,
         };
@@ -644,8 +645,8 @@ impl WorldStore {
             }
         }
         self.level = level;
-        if land == 3 {
-            self.level.entry(TERRAIN).or_insert_with(|| json!({ "v": 1 }));
+        if land >= 3 {
+            self.level.entry(TERRAIN).or_insert_with(|| json!({ "v": 2 }));
         }
         if features.version < 4 {
             self.add_diamonds(known.as_ref());
@@ -671,7 +672,7 @@ impl WorldStore {
     /// открытии, и сразу пишется на диск. Перед этим мир целиком копируется в `backup`; не вышло — всё остаётся как было
     pub fn renew(&mut self, backup: &Path) -> io::Result<bool> {
         let rules = self.generator.rules();
-        if !self.loaded || rules.features.land == 3 || rules.old.is_some() {
+        if !self.loaded || rules.features.land >= 3 || rules.old.is_some() {
             return Ok(false);
         }
         if self.dirty()

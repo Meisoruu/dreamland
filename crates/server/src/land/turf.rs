@@ -170,7 +170,8 @@ pub(super) fn tick(g: &mut impl Ground, dt: f64) {
             Fate::Fade => DIRT,
             Fate::Grow => {
                 let near = sources(&land.world, at);
-                near[(land.turf.random.next() * near.len() as f64) as usize]
+                let turf = near[(land.turf.random.next() * near.len() as f64) as usize];
+                dreamland_core::blocks::land::turf_under(turf, land.world.get(x, y + 1, z))
             }
         };
         if g.set(x, y, z, id) {

@@ -129,11 +129,11 @@ kinds! {
 fn new_world_stays_new() {
     let dir = folder("new");
     let mut w = open(&dir);
-    assert_eq!(w.generator.features.land, 3);
+    assert_eq!(w.generator.features.land, 4);
     assert!(!w.renew(&dir.join("копия")).unwrap());
     w.save_now();
     let mut w = open(&dir);
-    assert_eq!((w.generator.features.land, w.generator.rules().old), (3, None));
+    assert_eq!((w.generator.features.land, w.generator.rules().old), (4, None));
     assert!(!w.renew(&dir.join("копия")).unwrap());
     fs::remove_dir_all(dir).unwrap();
 }

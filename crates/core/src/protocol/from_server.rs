@@ -229,6 +229,13 @@ pub enum FromServer {
         head: bool,
         at: Point,
     },
+    /// Снежок полетел
+    Snowball {
+        at: Point,
+        speed: Point,
+    },
+    /// Снежок рассыпался о блок или игрока
+    SnowHit(Point),
     /// Погода 0…5 и сила осадков
     Season {
         n: i32,
@@ -432,7 +439,7 @@ fn welcome(m: &Value) -> Option<Welcome> {
         nick: nick(&m["nick"]),
         host: flag(&m["host"]),
         local: flag(&m["local"]),
-        land: small(&m["land"], 1, 3).unwrap_or(1) as u8,
+        land: small(&m["land"], 1, 4).unwrap_or(1) as u8,
         old_land: cells(&m["oldLand"]),
         trees: flag(&m["trees"]),
         caves: small(&m["caves"], 2, 4).unwrap_or(1) as u8,
@@ -544,6 +551,10 @@ impl FromServer {
             "poop" => Self::Poop { at: place(m)?, speed: Point::new(m["vx"].as_f64()?, m["vy"].as_f64()?, m["vz"].as_f64()?) },
             "splat" => Self::Splat { at: place(m)?, face: small(&m["face"], 0, 5)? as usize },
             "poopHit" => Self::PoopHit { id: id()?, head: flag(&m["head"]), at: place(m)? },
+            "snowball" => {
+                Self::Snowball { at: place(m)?, speed: Point::new(m["vx"].as_f64()?, m["vy"].as_f64()?, m["vz"].as_f64()?) }
+            }
+            "snowHit" => Self::SnowHit(place(m)?),
             "season" => Self::Season {
                 weather: small(&m["weather"], 0, 5)? as u8,
                 n: int(&m["n"])?.clamp(0, 20) as i32,
@@ -713,6 +724,10 @@ impl FromServer {
             Self::PoopHit { id, head, at: p } => {
                 ("poopHit", json!({ "id": id, "head": head, "x": n(p.x), "y": n(p.y), "z": n(p.z) }))
             }
+            Self::Snowball { at: p, speed: v } => {
+                ("snowball", json!({ "x": n(p.x), "y": n(p.y), "z": n(p.z), "vx": n(v.x), "vy": n(v.y), "vz": n(v.z) }))
+            }
+            Self::SnowHit(p) => ("snowHit", json!({ "x": n(p.x), "y": n(p.y), "z": n(p.z) })),
             Self::Season { n, on, weather } => ("season", json!({ "n": n, "on": on, "weather": weather })),
             Self::FarmFx(p, name) => ("farmFx", json!({ "p": p, "name": name })),
             Self::Roast(p, id, t) => ("roast", json!({ "p": p, "id": id, "t": n(*t) })),

@@ -61,7 +61,8 @@ fn tiles_and_blocks_have_the_same_numbers() {
     assert_eq!(ours[1..9], *logs.as_flattened());
     assert_eq!(ours[9..14], ["oak_sapling", "birch_sapling", "spruce_sapling", "acacia_sapling", "willow_sapling"]);
     let rug = (0..4).flat_map(|d| (0..4).map(move |s| if s + d == 0 { "bear_rug".into() } else { format!("bear_rug_{s}_{d}") }));
-    assert_eq!(ours[14..], rug.collect::<Vec<String>>());
+    assert_eq!(ours[14..30], rug.collect::<Vec<String>>());
+    assert_eq!(ours[30..], ["snow_layer_1", "snow_layer_2", "snow_layer_3", "snow_layer_4"]);
     for (js, rs) in list.iter().zip(&t.blocks) {
         let kind = match rs.kind {
             Kind::Air => "air",

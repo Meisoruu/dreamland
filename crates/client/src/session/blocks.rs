@@ -1,6 +1,7 @@
 //! Прицел, удары, добыча, постановка блоков и кнопка взаимодействия.
 
 use dreamland_core::blocks::home::DIR;
+use dreamland_core::blocks::land::replaces_snow;
 use dreamland_core::blocks::saplings::is_sapling;
 use dreamland_core::blocks::shapes::{Blocks, ray_box};
 use dreamland_core::blocks::{
@@ -8,6 +9,7 @@ use dreamland_core::blocks::{
     left_after, logs, plant_holds, roots, tables,
 };
 use dreamland_core::config::{HEIGHT, REACH};
+use dreamland_core::config::{body_height, eye_height};
 use dreamland_core::items::inventory::Action;
 use dreamland_core::items::stations::Station;
 use dreamland_core::items::using::{Act, Aim, Effect, Target};
@@ -16,6 +18,8 @@ use dreamland_core::math::{Point, round};
 use dreamland_core::protocol::Cell;
 use dreamland_core::protocol::from_client::{FarmOp, FromClient, Set};
 use dreamland_core::survival::SURVIVAL;
+use dreamland_core::throwing;
+use dreamland_server::poop::{Body, Hit, Lump, fly};
 
 use super::{BAR, Dig, Hold, Life, Session, Window, middle};
 use crate::camera::View;
@@ -272,11 +276,15 @@ impl Session {
             return;
         }
         let held = self.held();
-        if let Some(item) = held.filter(|i| ["bucket", "water_bucket", "egg", "poop", "wheat", "seeds"].contains(&i.name())) {
+        if matches!(op, FarmOp::Throw(_)) {
+            self.hand.toss_away(held);
+            self.me.gesture.start(held, false);
+            self.aiming = 0.0;
+        } else if let Some(item) = held.filter(|i| ["bucket", "water_bucket", "wheat", "seeds"].contains(&i.name())) {
             self.me.gesture.start(held, true);
             self.holding = Some(Hold::Swing(item, 0.0));
         }
-        if op == FarmOp::Throw {
+        if matches!(op, FarmOp::Throw(_)) {
             self.send_move(false); // лететь — куда смотрит сейчас, а взгляд сервер узнаёт не каждый кадр
         }
         self.link.send(FromClient::Farm { slot: self.selected, op });
@@ -311,13 +319,13 @@ impl Session {
         {
             return self.farm(FarmOp::Fill([w.x, w.y, w.z]), repeat);
         }
-        // Какашкой удобряют то, что растёт; во всё остальное её бросают
+        // Какашкой удобряют то, что растёт; во всё остальное её бросают, а сидя — и в растения
         let grows = self
             .target
             .filter(|_| self.life.is_none())
             .is_some_and(|t| is_sapling(t.block) || tables().farm[t.block as usize].as_ref().is_some_and(|f| f.crop.is_some()));
-        if !sneak && (name == "egg" || (name == "poop" && !grows)) {
-            return self.farm(FarmOp::Throw, repeat);
+        if throwing::speed(name).is_some() && (sneak || name != "poop" || !grows) {
+            return self.farm(FarmOp::Throw(throwing::power(self.aiming)), repeat);
         }
         if let Some(t) = self.target.filter(|_| self.life.is_none()) {
             let (tb, cell, b) = (tables(), t.cell(), t.block);
@@ -372,6 +380,43 @@ impl Session {
         let (aim, mut effects) = (self.what(), Vec::new());
         self.using.press(&aim, repeat, &mut self.seq, &mut effects);
         self.carry_out(effects);
+    }
+
+    /// Сидит с вещью, которую бросают: копит силу и показывает, куда она полетит
+    pub(super) fn take_aim(&mut self, dt: f64) {
+        let item = self.held().filter(|i| throwing::speed(i.name()).is_some());
+        let ready = self.player.crouch && !self.player.fly && !self.busy() && !self.resting() && !self.chat.is_open();
+        let key = item.filter(|_| ready).map(|i| (i, self.selected));
+        if key != self.aim_key {
+            (self.aim_key, self.aiming) = (key, 0.0);
+        }
+        let Some((item, _)) = key else {
+            self.hand.aim = 0.0;
+            return;
+        };
+        self.aiming = (self.aiming + dt).min(throwing::CHARGE);
+        let power = throwing::power(self.aiming);
+        self.hand.aim = 0.45 + 0.55 * (power - 1.0) / (throwing::MAX_POWER - 1.0);
+
+        let (p, name) = (&self.player, item.name());
+        let from = Point::new(p.pos.x, p.pos.y + eye_height(true), p.pos.z);
+        let speed = throwing::velocity(p.yaw, p.pitch, throwing::speed(name).unwrap_or_default() * power);
+        let others = self.remotes.list.iter().filter(|(_, r)| name != "egg" && r.bed.is_none());
+        let bodies: Vec<Body> = others
+            .filter_map(|(&id, r)| Some(Body { id: i32::try_from(id).ok()?, at: r.pos, high: body_height(r.figure.to_crouch) }))
+            .collect();
+        let mut lump = Lump { by: -1, at: from, speed, t: 0.0, snow: false };
+        let (mut path, mut end) = (vec![from], None);
+        while end.is_none() && path.len() < 128 {
+            end = fly(&self.world, &mut lump, &bodies, 0.05);
+            path.push(match end {
+                Some(Hit::Wall { at, .. } | Hit::Player { at, .. }) => at,
+                _ => lump.at,
+            });
+        }
+        // Сам полёт начинается у глаз — рисуем от руки, иначе линия слилась бы в точку
+        let hand = Point::new(0.3 * p.yaw.cos(), -0.22, -0.3 * p.yaw.sin());
+        self.fx.trace(&path, hand, end, (power - 1.0) / (throwing::MAX_POWER - 1.0));
     }
 
     fn what(&self) -> Aim {
@@ -512,13 +557,14 @@ impl Session {
         let (home, old) = (tb.home[id as usize].as_ref(), tb.home[on as usize].as_ref());
         // Вторая плита в ту же клетку — целый блок
         let merge = home.zip(old).is_some_and(|(h, o)| h.slab && o.item == h.item && normal[1] == if o.up { -1 } else { 1 });
-        let cell = if merge { t } else { std::array::from_fn(|i| t[i] + normal[i]) };
+        let cell =
+            if merge || (normal == [0, 1, 0] && replaces_snow(id, on)) { t } else { std::array::from_fn(|i| t[i] + normal[i]) };
         let [x, y, z] = cell;
         if !(1..HEIGHT as i32).contains(&y) {
             return;
         }
         let now = self.world.get(x, y, z);
-        let free = now == AIR || is_water(now);
+        let free = now == AIR || is_water(now) || replaces_snow(id, now);
         if let Some(h) = home {
             let same = h.slab && tb.home[now as usize].as_ref().is_some_and(|n| n.item == h.item);
             if !(merge || free || same) || ((h.torch || h.rug) && normal[1] == -1) {

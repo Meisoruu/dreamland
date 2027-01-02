@@ -119,6 +119,10 @@ pub fn free(w: &(impl Blocks + ?Sized), c: &Species, x: f64, y: f64, z: f64, saf
                 if k < floor(y) && !t.home[b as usize].as_ref().is_some_and(|h| h.barrier) {
                     continue;
                 }
+                // Поиск пути идёт по целым клеткам: невысокий снег проходим.
+                if dreamland_core::blocks::land::snow_depth(b).is_some() {
+                    continue;
+                }
                 if b == CAMPFIRE_LIT || (safe && t.liquid[b as usize] != 0) {
                     return false;
                 }

@@ -184,7 +184,7 @@ pub fn create(root: &Path, name: &str, creative: bool, difficulty: Difficulty, s
     let mode = if creative { "creative" } else { "survival" };
     let level = json!({
         "format": FORMAT, "seed": seed_from(seed), "time": 30, "difficulty": difficulty.key(), "mode": mode,
-        "caves": 3, "rich": true, "trees": 2, "flora": true, "land": 2, "terrain": { "v": 1 }, "players": {},
+        "caves": 3, "rich": true, "trees": 2, "flora": true, "land": 2, "terrain": { "v": 2 }, "players": {},
     });
     fs::write(dir.join("level.json"), level.to_string())?;
     let meta = json!({ "name": title, "mode": mode, "created": js::num(now), "lastPlayed": js::num(now) });
